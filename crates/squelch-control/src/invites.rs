@@ -1,5 +1,5 @@
-//! Invite codes: the launch gate. A code is minted at the CLI, pasted into the
-//! signup form once, and spent.
+//! Invite codes: the launch gate. A code is minted (at the CLI, from `/admin`,
+//! or by a tenant sharing one), put in the signup form once, and spent.
 //!
 //! THE SAME THREE RULES AS THE DAEMON'S PAIRING CODES (squelch-core's
 //! `store::sqlite::device_tokens`), for the same reasons:

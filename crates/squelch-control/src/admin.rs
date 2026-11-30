@@ -448,7 +448,7 @@ pub async fn invite(
 /// The third door in, beside approving a waitlist row and inviting an address:
 /// a code minted with NO PERSON BEHIND IT, handed back as the `?invite=` link
 /// the emailed invite already carries, so a phone number is enough. It is the
-/// CLI's `invite` command with a button on it, which is why it touches no user
+/// CLI's `invite issue` with a button on it, which is why it touches no user
 /// row and mails nothing: the person shows up on the ledger when they sign up,
 /// the same way a CLI code's does.
 ///
@@ -457,8 +457,8 @@ pub async fn invite(
 /// link lives a day instead of the emailed code's month. Single use either way.
 ///
 /// THE PAGE IS THE ONLY COPY. The answer renders the link rather than
-/// redirecting to it, because a redirect would put a live code in a URL this
-/// service then logs and the browser keeps in history. A refresh of this POST
+/// redirecting to it, because a redirect would put a live code in an admin
+/// URL that the edge's access log and the operator's browser history keep. A refresh of this POST
 /// mints a fresh link, which costs nothing: the unused one lapses tomorrow.
 /// No confirmation page either: there is no address to check against
 /// anything, and one click is the point.

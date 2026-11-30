@@ -2149,6 +2149,89 @@ async fn an_invite_code_works_once() {
     assert!(body.contains("not usable"), "{body}");
 }
 
+/// The button on `/admin`, all the way to a mailbox: the link it shows signs
+/// somebody up once. Fetching the link does not spend it, because a messages
+/// app fetches it for a preview, and a signup already at the provider when the
+/// link expires still finishes.
+#[tokio::test]
+async fn a_signup_link_from_the_admin_page_opens_one_mailbox() {
+    let h = Harness::with_invites().await;
+    let (status, headers, _) = h
+        .post_form(
+            "/admin/login",
+            "token=0123456789abcdef0123456789abcdef".into(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let admin = headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/admin/link")
+        .header(header::COOKIE, &admin)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let (status, _, page) = h.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let link = page
+        .split("https://signup.passband.test")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the page shows the link");
+    let code = query_param(&format!("https://signup.passband.test{link}"), "invite");
+
+    for _ in 0..3 {
+        let (status, _, form) = h.get(link, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(form.contains(&format!(r#"value="{code}""#)), "{form}");
+    }
+
+    let (consent, cookie) = h.start_signup_with("", &code).await;
+    let expired = common::raw_client(&h.db_url)
+        .await
+        .execute(
+            "UPDATE invite_codes SET expires_at = created_at WHERE code_hash = $1",
+            &[&invites::hash(&code)],
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired, 1, "the link ran out while they were at Google");
+    let (status, _, body) = h
+        .get(
+            &format!(
+                "/oauth/callback?code=the-auth-code&state={}",
+                state_param(&consent)
+            ),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("ada.passband.test"), "{body}");
+
+    let (_, _, members) = h.get("/admin/users?stage=members", Some(&admin)).await;
+    assert!(members.contains(&format!(">{MAILBOX}</a>")), "{members}");
+
+    // Put the clock back, so it is being SPENT that refuses the second person.
+    common::raw_client(&h.db_url)
+        .await
+        .execute(
+            "UPDATE invite_codes SET expires_at = NULL WHERE code_hash = $1",
+            &[&invites::hash(&code)],
+        )
+        .await
+        .unwrap();
+    let (status, _, body) = h
+        .post_form("/signup", format!("invite={}", urlencode(&code)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "the form re-renders");
+    assert!(body.contains("not usable"), "{body}");
+}
+
 /// A 422 from call 2 is the two sides of the wire disagreeing, not something the
 /// person who typed the address did. It reads as the generic retriable failure,
 /// and NOTHING on the page blames their input.

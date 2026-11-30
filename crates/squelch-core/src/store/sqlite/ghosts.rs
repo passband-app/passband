@@ -6048,7 +6048,9 @@ mod tests {
     const FLIGHT_ASK: &str = "2026-10-20T21:45:00Z";
     /// Long after the flight: anything the scheduler would ever queue for it,
     /// it queues by now.
-    const LATER: &str = "2026-11-30T00:00:00Z";
+    // Far ahead on purpose: the fixtures stamp decisions with the real clock, and
+    // once that passes this, every decision reads as newer than the last look.
+    const LATER: &str = "2098-11-30T00:00:00Z";
     const NY: Option<&str> = Some("America/New_York");
 
     fn utc(raw: &str) -> DateTime<Utc> {

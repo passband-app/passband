@@ -33,9 +33,7 @@
 //! every call, the provider prefix the gateway needs on a model id is
 //! stripped from each request's params (the gateway passes batch params to
 //! Anthropic as they are), and the results come back reshaped as one JSON
-//! object rather than JSONL; both shapes are read. The gateway does not
-//! charge batch spend to the tenant's budget, so the daemon's own daily run
-//! caps are what bound it.
+//! object rather than JSONL; both shapes are read.
 //!
 //! REDACTION: never log a request, a response body or a key.
 

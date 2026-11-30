@@ -213,9 +213,8 @@ the job's lease and the ledger line differ:
 - A daemon that stops mid-batch loses that batch; its jobs are claimed again.
 
 Through a Bifrost gateway the batch rides the same virtual key, with the
-provider prefix stripped from each request's model. The gateway does not
-charge batch spend to the virtual key's budget, so the daily run caps are what
-bound it. Only the Anthropic wire batches; the OpenAI wire ignores the setting.
+provider prefix stripped from each request's model. Only the Anthropic wire
+batches; the OpenAI wire ignores the setting.
 
 ### Spend and revisit limits
 

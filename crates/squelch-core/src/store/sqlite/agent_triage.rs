@@ -9717,6 +9717,35 @@ mod inventory_tests {
         assert_eq!(item.placement.as_deref(), Some("eyes"));
     }
 
+    /// The cold label rides a pitch's row, and never one the owner answered
+    /// (`carried`).
+    #[test]
+    fn human_inventory_labels_a_pitch_and_not_an_answered_one() {
+        use crate::triage::decision::{OutreachAssessment, OutreachKind};
+        for (carried, label) in [(false, Some(OutreachKind::Recruiting)), (true, None)] {
+            let store = tests::fixture();
+            let (job, context) = tests::claim(&store, 1);
+            let mut verdict = tests::decision(1);
+            verdict.outreach = Some(OutreachAssessment {
+                kind: OutreachKind::Recruiting,
+                carried,
+                ..Default::default()
+            });
+            store
+                .commit_agent_decision(
+                    &job,
+                    &context,
+                    &verdict,
+                    std::slice::from_ref(&context.message.source),
+                )
+                .unwrap();
+            let items = store.human_agent_updates(1, &query()).unwrap();
+            let of = |id| items.iter().find(|item| item.update.id == id).unwrap();
+            assert_eq!(of(1).outreach, label, "carried: {carried}");
+            assert_eq!(of(2).outreach, None, "no decision, no label");
+        }
+    }
+
     #[test]
     fn future_dates_use_stable_ingest_time_for_reading_and_records() {
         let store = tests::fixture();

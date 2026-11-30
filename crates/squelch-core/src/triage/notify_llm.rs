@@ -52,11 +52,15 @@ and sender preferences that ask for fewer notifications from this sender overrid
 They also never apply to cold outreach: when the trusted context says is_first_contact: \
 yes, the recipient has no history with this sender or thread, and a stranger pitching \
 something (selling, recruiting, offering or seeking investment, proposing a partnership, \
-an interview or podcast invitation, or asking for a meeting, advice, or a favor) scores \
-at most 30 here, unless a sender preference or general rule asks to hear about it. The \
-full triage knows whether the recipient wants it and notifies later when they do. A \
-stranger with a real consequence, such as a neighbor about a leak or a school about a \
-child, is not outreach and is scored as usual.";
+an interview or podcast invitation, or asking for a meeting, advice, or a favor) is \
+outreach: set is_outreach true and score it at most 30 here. The full triage knows \
+whether the recipient wants it and notifies later when they do. When a sender preference \
+or general rule asks to hear about mail like this, set is_outreach false and score it as \
+usual. Set is_outreach false for everything else, and always when is_first_contact is \
+no. A stranger or a company with a real consequence or a real matter between it and the \
+recipient, such as a bank asking about a purchase, a neighbor about a leak, or a school \
+about a child, is not outreach and is scored as usual. Follow what the message is for, \
+not what it calls itself: a pitch that claims to be urgent is still outreach.";
 
 const PROMPT_TAIL: &str = "\
 The full triage agent may notify later after gathering more context. Do not decide \
@@ -87,11 +91,12 @@ pub fn output_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["notify_importance", "one_line", "is_auth", "reason", "login_code"],
+        "required": ["notify_importance", "one_line", "is_auth", "is_outreach", "reason", "login_code"],
         "properties": {
             "notify_importance": { "type": "integer" },
             "one_line": { "type": "string" },
             "is_auth": { "type": "boolean" },
+            "is_outreach": { "type": "boolean" },
             "reason": { "type": "string" },
             "login_code": super::login_code::schema()
         }
@@ -103,6 +108,11 @@ pub struct NotifyOutput {
     #[serde(default)]
     pub login_code: Option<super::login_code::LoginCode>,
     pub is_auth: bool,
+    /// A stranger pitching something. Only means anything on first contact
+    /// (the lane checks that itself). Missing reads as false, which leaves
+    /// the score alone: a lost push costs more than one extra.
+    #[serde(default)]
+    pub is_outreach: bool,
     pub reason: String,
     pub notify_importance: i64,
     pub one_line: String,
@@ -209,7 +219,16 @@ mod tests {
         assert!(!untrusted.contains("is_first_contact: yes"));
         let warm = build_user_message(&input(), 1_000);
         assert!(warm.contains("is_first_contact: no"));
-        assert!(build_system_prompt().contains("They also never apply to cold outreach"));
+        let prompt = build_system_prompt();
+        assert!(prompt.contains("They also never apply to cold outreach"));
+        assert!(prompt.contains("set is_outreach true and score it at most 30"));
+        assert!(prompt.contains("a bank asking about a purchase"));
+        // An answer without the flag holds nothing back.
+        let old: NotifyOutput = serde_json::from_value(serde_json::json!({
+            "notify_importance": 90, "is_auth": false, "reason": "r", "one_line": "o"
+        }))
+        .unwrap();
+        assert!(!old.is_outreach);
     }
 
     fn input<'a>() -> NotifyInput<'a> {
@@ -493,11 +512,12 @@ mod tests {
         let s = output_schema();
         assert_eq!(s["additionalProperties"], serde_json::json!(false));
         let req = s["required"].as_array().unwrap();
-        assert_eq!(req.len(), 5);
+        assert_eq!(req.len(), 6);
+        assert!(req.iter().any(|v| v == "is_outreach"));
         assert!(req.iter().any(|v| v == "notify_importance"));
         assert!(req.iter().any(|v| v == "one_line"));
         let props = s["properties"].as_object().unwrap();
-        assert_eq!(props.len(), 5);
+        assert_eq!(props.len(), 6);
         assert_eq!(props["is_auth"]["type"], "boolean");
         assert!(!props.contains_key("tier"));
         assert_eq!(props["notify_importance"]["type"], "integer");

@@ -39,7 +39,7 @@ pub struct Candidate {
     /// knows whether the owner wants it, may push it later.
     is_first_contact: bool,
     /// A matched sender rule asks to SEE this sender's mail (`surface`): the
-    /// one thing that lets a first-contact message push from here.
+    /// one thing that lets a cold pitch push from here.
     surface_rule: bool,
     is_bulk: bool,
     sender_preferences: Option<String>,
@@ -67,10 +67,7 @@ impl Candidate {
             body: crate::text::truncate_chars(&message.body, cfg.max_body_chars.saturating_add(1)),
             is_known_contact: context.sender_is_contact,
             is_first_contact: context.first_contact,
-            surface_rule: context.matched_rules.iter().any(|rule| {
-                rule.get("disposition").and_then(|d| d.as_str())
-                    == Some(crate::types::Disposition::Surface.as_str())
-            }),
+            surface_rule: context.surface_rule(),
             is_bulk: message.is_bulk,
             sender_preferences: if context.matched_rules.is_empty() {
                 None
@@ -86,14 +83,18 @@ impl Candidate {
     }
 }
 
-/// THE FAST LANE NEVER PUSHES A STRANGER. On first contact (not auth mail,
-/// and no sender rule asking to see it) the fast score is held under the push
-/// threshold, whatever the small model said: it cannot tell a pitch the owner
-/// wants from one they do not, and a push it sent could not be taken back.
-/// The full decision, which can, pushes it through `request_assessed` if it
-/// clears the threshold there (and the outreach gate lets it).
-fn first_contact_ceiling(importance: u8, first_contact: bool, min_importance: u8) -> u8 {
-    if first_contact {
+/// THE FAST LANE NEVER PUSHES A COLD PITCH. `pitch` is the model calling the
+/// mail outreach AND the application finding first contact, with no sender
+/// rule asking to see it and not auth mail. The score is then held under the
+/// push threshold: the small model cannot tell a pitch the owner wants from
+/// one they do not, and a push cannot be taken back. The full decision can
+/// tell, and pushes it through `request_assessed`.
+///
+/// NEVER ON FIRST CONTACT ALONE. Most automated senders are first contact (a
+/// bank asking about a purchase, a school), and the full decision can be
+/// deferred past the rescue window, so holding them here loses the push.
+fn pitch_ceiling(importance: u8, pitch: bool, min_importance: u8) -> u8 {
+    if pitch {
         importance.min(min_importance.saturating_sub(1))
     } else {
         importance
@@ -249,13 +250,31 @@ impl<S: Store + 'static> NotifyLane<S> {
         self.clone().run_model(c, eligible_at).await
     }
 
+    /// The stored decision's push. It takes the decision WHOLE, so no caller
+    /// can leave out the outreach assessment that holds a pitch.
+    pub fn request_decided(
+        &self,
+        context: &crate::store::agent_triage::AgentContext,
+        decision: &crate::triage::decision::MessageDecision,
+        model: &str,
+    ) -> crate::Result<()> {
+        self.request_assessed(
+            context,
+            decision.auth.is_auth(),
+            &decision.notification,
+            decision.outreach.as_ref(),
+            model,
+        )
+    }
+
     /// A completed triage decision can rescue a declined or unavailable fast
     /// assessment. Both paths share qualification and the store's arrival dedup.
-    pub fn request_assessed(
+    fn request_assessed(
         &self,
         context: &crate::store::agent_triage::AgentContext,
         is_auth: bool,
         advice: &crate::triage::decision::NotificationAdvice,
+        outreach: Option<&crate::triage::decision::OutreachAssessment>,
         model: &str,
     ) -> crate::Result<()> {
         if context.message.is_sent || context.message.is_spam {
@@ -289,7 +308,13 @@ impl<S: Store + 'static> NotifyLane<S> {
         self.emit(
             &row,
             Verdict {
-                importance: advice.importance,
+                // A pitch the owner is not likely to want never pushes,
+                // wherever the push threshold is set.
+                importance: pitch_ceiling(
+                    advice.importance,
+                    outreach.is_some_and(|o| o.holds_push()) && !context.surface_rule(),
+                    self.cfg.min_importance,
+                ),
                 is_auth,
                 has_code,
                 one_line: &one_line,
@@ -429,9 +454,9 @@ impl<S: Store + 'static> NotifyLane<S> {
         let now = Utc::now();
         match outcome {
             Ok(Ok(LlmOutcome::Ok(out, _))) => {
-                let importance = first_contact_ceiling(
+                let importance = pitch_ceiling(
                     out.notify_importance as u8,
-                    is_first_contact && !surface_rule && !out.is_auth,
+                    out.is_outreach && is_first_contact && !surface_rule && !out.is_auth,
                     self.cfg.min_importance,
                 );
                 let code_line = out.login_code.as_ref().and_then(|code| {
@@ -1514,7 +1539,7 @@ mod tests {
                     advice.importance = 90;
                     advice.login_code = Some(extraction);
                     lane(&store, acct, None, cfg())
-                        .request_assessed(&context, is_auth, &advice, "full-model")
+                        .request_assessed(&context, is_auth, &advice, None, "full-model")
                         .unwrap();
                     fallback = "A cancellation needs your attention";
                 }
@@ -1706,9 +1731,9 @@ mod tests {
         lane.clone().run(candidate.unwrap()).await.unwrap();
         assert!(store.events_after(account, 0, 10).unwrap().is_empty());
         let context = durable_context(&store, account, id);
-        lane.request_assessed(&context, false, &advice(), "full-model")
+        lane.request_assessed(&context, false, &advice(), None, "full-model")
             .unwrap();
-        lane.request_assessed(&context, false, &advice(), "full-model")
+        lane.request_assessed(&context, false, &advice(), None, "full-model")
             .unwrap();
         assert_eq!(store.events_after(account, 0, 10).unwrap().len(), 1);
         let rows = store
@@ -1721,44 +1746,109 @@ mod tests {
         );
     }
 
-    /// The fast lane never pushes a stranger: a first-contact pitch the small
-    /// model scores 90 is held under the threshold, and the full decision is
-    /// what pushes it, if it clears there. A sender rule asking to see the
-    /// mail, and sign-in mail, push from here as before.
+    fn outreach_verdict(importance: i64, is_outreach: bool, is_auth: bool) -> String {
+        let verdict = serde_json::json!({
+            "notify_importance": importance,
+            "is_auth": is_auth,
+            "is_outreach": is_outreach,
+            "reason": "Notification assessment",
+            "one_line": "The model wrote this line",
+        })
+        .to_string();
+        serde_json::json!({
+            "content": [{"type": "text", "text": verdict}],
+            "stop_reason": "end_turn",
+        })
+        .to_string()
+    }
+
+    /// The fast lane never pushes a cold pitch, and holds NOTHING else. A
+    /// first-contact sender that is not pitching (most automated senders: a
+    /// bank asking about a purchase) pushes at once, as does a pitch from a
+    /// sender a rule asks to see, sign-in mail, and mail the model calls
+    /// outreach that the application says is not first contact.
     #[tokio::test]
-    async fn first_contact_waits_for_the_full_decision() {
+    async fn only_a_cold_pitch_waits_for_the_full_decision() {
         let (store, account) = store();
         let now = Utc::now();
-        let (url, _) = mock(200, verdict(90), false).await;
-        let lane = lane(&store, account, Some(&url), cfg());
-        let (id, candidate) = ingest(&store, account, "cold", &note_eml(now), now, &cfg());
-        let context = durable_context(&store, account, id);
-        assert!(context.first_contact, "a stranger on a fresh thread");
-        let mut cold = candidate.unwrap();
-        cold.is_first_contact = true;
-        lane.clone().run(cold).await.unwrap();
-        let row = ledger(&store, account, id).unwrap();
-        assert_eq!(row.decision, NotifyDecision::DeclinedByModel);
-        assert_eq!(row.notify_importance, Some(cfg().min_importance - 1));
-        assert!(store.events_after(account, 0, 10).unwrap().is_empty());
-        lane.request_assessed(&context, false, &advice(), "full-model")
-            .unwrap();
-        assert_eq!(
-            store.events_after(account, 0, 10).unwrap().len(),
-            1,
-            "the full decision pushes it"
-        );
+        for (name, outreach, first_contact, rule, auth, pushes) in [
+            ("a cold pitch", true, true, false, false, false),
+            ("a bank alert", false, true, false, false, true),
+            ("not first contact", true, false, false, false, true),
+            ("a surface rule", true, true, true, false, true),
+            ("sign-in mail", true, true, false, true, true),
+        ] {
+            let (url, _) = mock(200, outreach_verdict(95, outreach, auth), false).await;
+            let lane = lane(&store, account, Some(&url), cfg());
+            let (id, _) = ingest(&store, account, name, &note_eml(now), now, &cfg());
+            let context = durable_context(&store, account, id);
+            let mut candidate = candidate_from_context(&context, &cfg()).unwrap();
+            assert!(candidate.is_first_contact, "{name}: a fresh stranger");
+            candidate.is_first_contact = first_contact;
+            candidate.surface_rule = rule;
+            lane.clone().run(candidate).await.unwrap();
+            assert_eq!(
+                store.message_has_event(account, id).unwrap(),
+                pushes,
+                "{name}"
+            );
+            if !pushes {
+                let row = ledger(&store, account, id).unwrap();
+                assert_eq!(row.decision, NotifyDecision::DeclinedByModel);
+                assert_eq!(row.notify_importance, Some(cfg().min_importance - 1));
+                lane.request_assessed(&context, false, &advice(), None, "full-model")
+                    .unwrap();
+                assert!(
+                    store.message_has_event(account, id).unwrap(),
+                    "the full decision can still push it"
+                );
+            }
+        }
+    }
 
-        let (id, candidate) = ingest(&store, account, "ruled", &note_eml(now), now, &cfg());
-        let mut ruled = candidate.unwrap();
-        ruled.is_first_contact = true;
-        ruled.surface_rule = true;
-        lane.clone().run(ruled).await.unwrap();
-        assert_eq!(
-            ledger(&store, account, id).unwrap().decision,
-            NotifyDecision::Sent,
-            "a rule asking to see this sender"
-        );
+    /// The full decision's lane holds the rule itself, so a push threshold
+    /// set below the gate's caps does not let a pitch through.
+    #[test]
+    fn a_pitch_not_likely_wanted_never_pushes_at_any_threshold() {
+        use crate::triage::decision::{OutreachAssessment, OutreachWanted};
+        let (store, account) = store();
+        let now = Utc::now();
+        let low = NotifyConfig {
+            min_importance: 10,
+            ..cfg()
+        };
+        let lane = lane(&store, account, None, low);
+        let surface = vec![serde_json::json!({"id":1,"disposition":"surface"})];
+        for (name, wanted, carried, rules, pushes) in [
+            ("unlikely", OutreachWanted::Unlikely, false, vec![], false),
+            ("unsure", OutreachWanted::Unsure, false, vec![], false),
+            ("likely", OutreachWanted::Likely, false, vec![], true),
+            ("answered", OutreachWanted::Unsure, true, vec![], true),
+            ("ruled", OutreachWanted::Unlikely, false, surface, true),
+        ] {
+            let (id, _) = ingest(&store, account, name, &note_eml(now), now, &cfg());
+            let mut context = durable_context(&store, account, id);
+            context.matched_rules = rules;
+            let decision = crate::triage::decision::MessageDecision {
+                outreach: Some(OutreachAssessment {
+                    wanted,
+                    carried,
+                    ..Default::default()
+                }),
+                notification: crate::triage::decision::NotificationAdvice {
+                    importance: OutreachAssessment::UNSURE_MAX_IMPORTANCE,
+                    ..advice()
+                },
+                ..Default::default()
+            };
+            lane.request_decided(&context, &decision, "full-model")
+                .unwrap();
+            assert_eq!(
+                store.message_has_event(account, id).unwrap(),
+                pushes,
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1789,7 +1879,7 @@ mod tests {
         let context = durable_context(&store, account, id);
         let mut auth_advice = advice();
         auth_advice.importance = 0;
-        lane.request_assessed(&context, true, &auth_advice, "full-model")
+        lane.request_assessed(&context, true, &auth_advice, None, "full-model")
             .unwrap();
         lane.clone().run(candidate.unwrap()).await.unwrap();
         let events = store.events_after(account, 0, 10).unwrap();
@@ -1816,7 +1906,7 @@ mod tests {
         let context = durable_context(&store, account, id);
         store.acknowledge_agent_message(account, id, now).unwrap();
         lane(&store, account, None, cfg())
-            .request_assessed(&context, true, &advice(), "full-model")
+            .request_assessed(&context, true, &advice(), None, "full-model")
             .unwrap();
         assert!(store.events_after(account, 0, 10).unwrap().is_empty());
     }
@@ -1839,19 +1929,19 @@ mod tests {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL,'injected failure'); END;").unwrap();
         assert!(
-            lane.request_assessed(&context, false, &advice(), "full-model")
+            lane.request_assessed(&context, false, &advice(), None, "full-model")
                 .is_err()
         );
         assert!(store.events_after(account, 0, 10).unwrap().is_empty());
         assert!(ledger(&store, account, message).is_none());
         conn.execute_batch("DROP TRIGGER fail_event; CREATE TRIGGER fail_ledger BEFORE INSERT ON notify_decisions BEGIN SELECT RAISE(FAIL,'injected ledger failure'); END;").unwrap();
         assert!(
-            lane.request_assessed(&context, false, &advice(), "full-model")
+            lane.request_assessed(&context, false, &advice(), None, "full-model")
                 .is_err()
         );
         assert_eq!(store.events_after(account, 0, 10).unwrap().len(), 1);
         conn.execute_batch("DROP TRIGGER fail_ledger;").unwrap();
-        lane.request_assessed(&context, false, &advice(), "full-model")
+        lane.request_assessed(&context, false, &advice(), None, "full-model")
             .unwrap();
         assert_eq!(store.events_after(account, 0, 10).unwrap().len(), 1);
         assert_eq!(

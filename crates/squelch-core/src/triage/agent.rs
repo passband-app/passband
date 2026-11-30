@@ -902,6 +902,9 @@ pub fn normalize_decision(decision: &mut MessageDecision) {
     // absurd one is clamped to an hour, and one that claims no time at all
     // is dropped (`EffortEstimate::sanitized`).
     decision.effort = decision.effort.take().and_then(EffortEstimate::sanitized);
+    if let Some(outreach) = &mut decision.outreach {
+        outreach.bound_claims();
+    }
 }
 
 /// A ticket's date is when the event happens, not when anything is due: it
@@ -2600,7 +2603,13 @@ mod tests {
         let mut unwanted = pitch(OutreachWanted::Unlikely);
         unwanted.destinations = vec![MessageDestination::Reading];
         unwanted.reading_kind = Some(ReadingKind::Promotion);
+        let record: RecordProposal = serde_json::from_value(json!({
+            "kind": "event", "title": "Product webinar", "evidence": []
+        }))
+        .unwrap();
+        unwanted.records = vec![record.clone()];
         OutreachAssessment::apply_gate(&mut unwanted, true, false, None);
+        assert!(unwanted.records.is_empty(), "Noise, not Calendar");
         assert!(!unwanted.attention.show_in_fye);
         assert!(unwanted.destinations.is_empty(), "Noise, not Reading");
         assert_eq!(unwanted.reading_kind, None);
@@ -2611,7 +2620,9 @@ mod tests {
         assert!(unwanted.outreach.is_some_and(|o| !o.carried));
 
         let mut unsure = pitch(OutreachWanted::Unsure);
+        unsure.records = vec![record];
         OutreachAssessment::apply_gate(&mut unsure, true, false, None);
+        assert_eq!(unsure.records.len(), 1, "only an unwanted pitch loses them");
         assert_eq!(
             unsure.notification.importance,
             OutreachAssessment::UNSURE_MAX_IMPORTANCE,
@@ -2688,8 +2699,30 @@ mod tests {
         server.abort();
     }
 
+    /// The sender wrote these, so the bound is code's, not the prompt's.
     #[test]
-    fn only_personal_pitches_the_owner_might_want_are_worth_research() {
+    fn a_senders_claims_are_bounded() {
+        let mut decision = pitch(OutreachWanted::Unsure);
+        let outreach = decision.outreach.as_mut().unwrap();
+        outreach.claimed_role = Some("x".repeat(5_000));
+        outreach.claimed_organization = Some("Lumen\n\u{202E}Part\u{200B}ners\u{7}".into());
+        normalize_decision(&mut decision);
+        let outreach = decision.outreach.as_mut().unwrap();
+        assert_eq!(
+            outreach.claimed_role.as_ref().unwrap().chars().count(),
+            OutreachAssessment::MAX_CLAIM_CHARS
+        );
+        assert_eq!(
+            outreach.claimed_organization.as_deref(),
+            Some("Lumen Partners")
+        );
+        outreach.claimed_role = Some(" \u{200B} ".into());
+        outreach.bound_claims();
+        assert_eq!(outreach.claimed_role, None);
+    }
+
+    #[test]
+    fn only_unsure_personal_pitches_are_worth_research() {
         let assess = |shape, wanted| OutreachAssessment {
             shape,
             wanted,
@@ -2697,10 +2730,13 @@ mod tests {
         };
         use OutreachShape::*;
         use OutreachWanted::*;
-        assert!(assess(Personal, Likely).worth_research());
         assert!(assess(Personal, Unsure).worth_research());
+        assert!(
+            !assess(Personal, Likely).worth_research(),
+            "already shown; a lookup is the owner's to ask for"
+        );
         assert!(!assess(Personal, Unlikely).worth_research());
-        assert!(!assess(Templated, Likely).worth_research());
+        assert!(!assess(Templated, Unsure).worth_research());
         assert!(!assess(MailMerge, Unsure).worth_research());
     }
 

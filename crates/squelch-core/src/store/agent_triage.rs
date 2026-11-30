@@ -177,6 +177,17 @@ pub struct AgentContext {
     pub run_metadata: serde_json::Value,
 }
 
+impl AgentContext {
+    /// A matched sender rule asks to SEE this sender's mail: what lifts the
+    /// cold-outreach caps, in the gate and in both notification lanes.
+    pub fn surface_rule(&self) -> bool {
+        self.matched_rules.iter().any(|rule| {
+            rule.get("disposition").and_then(|d| d.as_str())
+                == Some(crate::types::Disposition::Surface.as_str())
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentCommitOutcome {
     Applied,

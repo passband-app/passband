@@ -145,15 +145,34 @@ enum SelectionTone {
 
 // MARK: - zone card
 
-/// A sitrep zone: heading with a glyph + count, then content, on one tinted
-/// glass pane.
+/// What a sitrep zone is drawn ON. The zones themselves are shared by every
+/// layout that shows them, so the container says this, not the zone.
+enum ZoneSurface {
+    /// Its own tinted glass pane: the phone's board.
+    case card
+    /// A section of the page: no pane, inset to the page gutter. Rows inside
+    /// bleed back out to the page's edges.
+    case page
+    /// A section of the records sidebar.
+    case sidebar
+}
+
+extension EnvironmentValues {
+    @Entry var zoneSurface: ZoneSurface = .card
+}
+
+/// A sitrep zone: heading with a glyph + count, then content. On one tinted
+/// glass pane, or flat on the surface it sits in (`ZoneSurface`).
 struct ZoneCard<Content: View>: View {
+    @Environment(\.zoneSurface) private var surface
     let symbol: String
     let title: String
     var count: Int?
     var subtitle: String?
     /// A semantic tint; nil uses the standard passband wash.
     var tint: Color?
+    /// The count pill in the passband's peach: For your eyes only.
+    var countInBand = false
     var trailing: AnyView?
     @ViewBuilder var content: Content
 
@@ -163,6 +182,7 @@ struct ZoneCard<Content: View>: View {
         count: Int? = nil,
         subtitle: String? = nil,
         tint: Color? = nil,
+        countInBand: Bool = false,
         trailing: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -171,6 +191,7 @@ struct ZoneCard<Content: View>: View {
         self.count = count
         self.subtitle = subtitle
         self.tint = tint
+        self.countInBand = countInBand
         self.trailing = trailing
         self.content = content()
     }
@@ -208,10 +229,11 @@ struct ZoneCard<Content: View>: View {
                     if let count, count > 0 {
                         Text("\(count)")
                             .font(Typo.num(11, weight: .semibold))
-                            .foregroundStyle(Palette.inkFaint)
+                            .foregroundStyle(countInBand ? Palette.bandInk : Palette.inkFaint)
                             .padding(.horizontal, Space.s6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Palette.hairline))
+                            .background(
+                                Capsule().fill(countInBand ? Palette.bandSoft : Palette.hairline))
                     }
                     #if os(macOS)
                         subtitleText
@@ -225,9 +247,33 @@ struct ZoneCard<Content: View>: View {
             }
             content
         }
-        .zonePadding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .passbandGlass(.pane, cornerRadius: Radius.pane, tint: tint?.opacity(0.12) ?? Palette.glassTint)
+        .modifier(ZoneGround(surface: surface, tint: tint))
+    }
+}
+
+/// A zone's inset and whatever it is drawn on.
+private struct ZoneGround: ViewModifier {
+    let surface: ZoneSurface
+    let tint: Color?
+
+    func body(content: Content) -> some View {
+        switch surface {
+        case .card:
+            content
+                .zonePadding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .passbandGlass(
+                    .pane, cornerRadius: Radius.pane,
+                    tint: tint?.opacity(0.12) ?? Palette.glassTint)
+        case .page:
+            content
+                .padding(.horizontal, Space.page)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .sidebar:
+            content
+                .zonePadding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -686,24 +732,24 @@ struct PaletteShell<Field: View, Rows: View>: View {
         /// far below these the backdrop bleeds through until light mode reads as a
         /// muddy dark one over a dark wallpaper, which is the case they are tuned
         /// against. The canvas carries the theme, so it stays denser than the wash.
-        static let canvasTop: Double = 0.54
-        static let canvasBottom: Double = 0.6
-        static let brandWash: Double = 0.44
+        ///
+        /// NEARLY OPAQUE, because the page is now a list of mail rather than
+        /// glass cards floating over a wallpaper: one-line rows need a ground
+        /// that holds still.
+        static let canvasTop: Double = 0.95
+        static let canvasBottom: Double = 0.92
 
         var body: some View {
             ZStack {
                 VisualEffectBackdrop()
-                // The canvas is blue, not neutral: light mode a pale sky deepening
-                // toward the bottom, dark mode a blue-black rather than a true
-                // black, so the accent still has somewhere to sit.
+                // The icon's tile: warm paper by day, warm-neutral charcoal by
+                // night. The blue lives in the sidebars and the accent.
                 LinearGradient(
                     colors: [
-                        Color(light: 0xE6EFFC, dark: 0x0C1420).opacity(Self.canvasTop),
-                        Color(light: 0xD5E5F8, dark: 0x080E19).opacity(Self.canvasBottom),
+                        Color(light: 0xFBFAF6, dark: 0x1D1E1F).opacity(Self.canvasTop),
+                        Color(light: 0xF6F4EE, dark: 0x161718).opacity(Self.canvasBottom),
                     ],
                     startPoint: .top, endPoint: .bottom)
-                // The brand wash on top, so empty window area is passband's too.
-                Palette.glassTint.opacity(Self.brandWash)
             }
         }
     }

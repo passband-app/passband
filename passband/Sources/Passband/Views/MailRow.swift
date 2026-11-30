@@ -34,7 +34,7 @@ struct MailRow: View {
     /// The mail's own subject, when the daemon sent one that says something
     /// the one-liner does not. A summary that IS the subject (an untriaged
     /// row's fallback) would otherwise print twice.
-    private static func subject(_ update: AttentionUpdate) -> String? {
+    static func subject(_ update: AttentionUpdate) -> String? {
         guard let s = update.subject?.displaySubject.flattenedLine(cap: 300), !s.isEmpty
         else { return nil }
         return s
@@ -42,7 +42,7 @@ struct MailRow: View {
 
     /// What follows the subject: the one-liner, or for a row nothing triaged,
     /// the opening of its body.
-    private static func gist(_ update: AttentionUpdate, subject: String?) -> String {
+    static func gist(_ update: AttentionUpdate, subject: String?) -> String {
         let line = update.one_line.flattenedLine(cap: 300)
         if line.isEmpty { return (update.preview ?? "").flattenedLine(cap: 300) }
         return line == subject ? "" : line

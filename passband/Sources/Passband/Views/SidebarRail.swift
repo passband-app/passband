@@ -49,7 +49,10 @@ struct SidebarRail: View {
     private static let travel: Animation = .smooth(duration: 0.32)
     /// Tint the pane carries at rest, and the extra it picks up mid-travel.
     private static let restTint: Double = 0.26
-    private static let travelTint: Double = 0.16
+    private static let travelTint: Double = 0.26
+    /// The flat tint under that, at rest: the rail is pale ice, and glass
+    /// alone on ice is a white tile nobody can find.
+    private static let restFill: Double = 0.14
 
     var body: some View {
         railStack
@@ -94,7 +97,7 @@ struct SidebarRail: View {
                 // jump. A colour's opacity interpolates.
                 .overlay {
                     RoundedRectangle(cornerRadius: Self.selectorRadius, style: .continuous)
-                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : 0))
+                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : Self.restFill))
                 }
                 // NOT `.interactive()`: that material takes the hits it tracks,
                 // and this pane sits over whichever button is active, so an
@@ -327,21 +330,33 @@ struct SidebarRail: View {
             // the other three.
             let fullscreen = WindowState.shared.isFullscreen
             let radius = fullscreen ? 0 : Self.shoulderRadius
-            let shape = UnevenRoundedRectangle(
-                topLeadingRadius: 0, bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0, topTrailingRadius: radius,
-                style: .continuous)
-            return shape
-                .fill(.thinMaterial)
-                .overlay(shape.fill(Palette.glassTint.opacity(0.5)))
-                // The hairline follows the silhouette — trailing edge, shoulder,
-                // top — where a straight trailing rule would cut the curve.
-                .overlay(
-                    RailEdge(radius: radius)
-                        .stroke(Palette.hairline, lineWidth: 0.5)
-                )
+            return SidebarSurface(radius: radius)
                 .padding(.top, fullscreen ? 0 : TopBar.height)
                 .ignoresSafeArea(edges: [.top, .bottom])
+    }
+}
+
+/// The material both of the window's sidebars are made of: the rail on the
+/// leading edge and the sitrep's records on the trailing one. Drawn for the
+/// leading edge; the trailing sidebar flips it, so its shoulder is the rail's
+/// mirror image.
+struct SidebarSurface: View {
+    var radius: CGFloat = 12
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0, bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0, topTrailingRadius: radius,
+            style: .continuous)
+        shape
+            .fill(.thinMaterial)
+            .overlay(shape.fill(Palette.sidebar))
+            // The hairline follows the silhouette — trailing edge, shoulder,
+            // top — where a straight trailing rule would cut the curve.
+            .overlay(
+                RailEdge(radius: radius)
+                    .stroke(Palette.hairline, lineWidth: 0.5)
+            )
     }
 }
 

@@ -3724,6 +3724,7 @@ struct AgentFeedItem: Codable, Sendable {
             deadline: attention.factors.attention_at?.value,
             from_name: from_name,
             subject: subject, status: .new, surfaced_at: received_at)
+        row.received_at = received_at
         row.auth_kinds = decision.auth?.kinds
         row.auth_critical = decision.auth?.critical
         return row

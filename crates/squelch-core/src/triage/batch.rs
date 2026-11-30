@@ -392,13 +392,19 @@ fn answer_for(item: &Value) -> (u16, Value) {
                 .or_else(|| result["error"]["type"].as_str())
                 .or_else(|| item["error"]["code"].as_str())
                 .unwrap_or("api_error");
-            // An invalid request is a fact about the request (a 400, as the
-            // synchronous call would have said); anything else is the
-            // provider's, retried like an outage.
-            let status = if kind == "invalid_request_error" {
-                400
-            } else {
-                500
+            // The status the synchronous call would have answered with, so a
+            // rejected model or key reads as the configuration failure it is
+            // and never as an outage.
+            let status = match kind {
+                "invalid_request_error" => 400,
+                "authentication_error" => 401,
+                "billing_error" => 402,
+                "permission_error" => 403,
+                "not_found_error" => 404,
+                "request_too_large" => 413,
+                "rate_limit_error" => 429,
+                "overloaded_error" => 529,
+                _ => 500,
             };
             (
                 status,
@@ -626,6 +632,25 @@ mod tests {
         );
         assert_eq!(*upstream.cancelled.lock().unwrap(), 1);
         assert!(batcher.available(), "a slow batch is not a refusal");
+    }
+
+    #[test]
+    fn an_errored_result_answers_with_the_synchronous_status() {
+        for (kind, status) in [
+            ("invalid_request_error", 400),
+            ("permission_error", 403),
+            ("not_found_error", 404),
+            ("overloaded_error", 529),
+            ("api_error", 500),
+        ] {
+            let direct = json!({"custom_id": "a", "result": {"type": "errored",
+                "error": {"type": "error", "error": {"type": kind}}}});
+            let gateway = json!({"results": [{"custom_id": "a",
+                "result": {"type": "errored"}, "error": {"code": kind}}]});
+            for text in [direct.to_string(), gateway.to_string()] {
+                assert_eq!(parse_results(&text)["a"].0, status, "{kind}: {text}");
+            }
+        }
     }
 
     #[test]

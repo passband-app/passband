@@ -1415,6 +1415,93 @@ async fn a_direct_invite_takes_a_session_a_same_origin_and_an_address() {
     );
 }
 
+/// A signup link is a code with nobody behind it: no row, no email, good for a
+/// day and not a minute more, and it opens the form already filled in.
+#[tokio::test]
+async fn a_signup_link_skips_the_waitlist_for_a_day() {
+    let h = Harness::new().await;
+    let cookie = h.sign_in().await;
+
+    let before = chrono::Utc::now();
+    let (status, headers, page) = h
+        .post_form("/admin/link", String::new(), Some(&cookie))
+        .await;
+    let after = chrono::Utc::now();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        !headers.contains_key(header::LOCATION),
+        "a live code never rides a redirect"
+    );
+
+    let code = page
+        .split("/?invite=")
+        .nth(1)
+        .and_then(|rest| rest.get(..19))
+        .expect("the page shows the link")
+        .to_string();
+    assert!(invites::is_plausible(&code), "{code}");
+    assert!(page.contains("sms:?&amp;body="), "{page}");
+    assert!(h.code_is_available(&code).await);
+
+    let day = chrono::Duration::hours(invites::LINK_TTL_HOURS);
+    let store = h.state.store();
+    let hash = invites::hash(&code);
+    let minute = chrono::Duration::minutes(1);
+    assert!(
+        store
+            .find_available_invite(&hash, before + day - minute)
+            .await
+            .unwrap()
+            .is_some(),
+        "good for the whole day"
+    );
+    assert!(
+        store
+            .find_available_invite(&hash, after + day + minute)
+            .await
+            .unwrap()
+            .is_none(),
+        "and dead after it"
+    );
+
+    assert!(h.sends().is_empty(), "nothing is mailed");
+    assert!(
+        store.list_users().await.unwrap().is_empty(),
+        "and nobody is on the list yet"
+    );
+
+    let (_, _, form) = h.get(&format!("/?invite={code}"), None).await;
+    assert!(
+        form.contains(&format!(r#"name="invite" value="{code}""#)),
+        "{form}"
+    );
+
+    // Shown once: the page read again does not have it.
+    let (_, _, again) = h.get("/admin/users", Some(&cookie)).await;
+    assert!(!again.contains(&code), "{again}");
+    assert!(again.contains(r#"action="/admin/link""#), "{again}");
+}
+
+/// Minting a link is worth a mailbox, so it takes a session and this origin.
+#[tokio::test]
+async fn a_signup_link_takes_a_session_and_a_same_origin() {
+    let h = Harness::new().await;
+    let (status, _, _) = h.post_form("/admin/link", String::new(), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let cookie = h.sign_in().await;
+    let (status, _, _) = h
+        .post_from(
+            "/admin/link",
+            String::new(),
+            Some(&cookie),
+            Some("https://passband.test"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(h.invite_ids().await.is_empty(), "neither minted anything");
+}
+
 /// The emailed link lands on a form with the code already in the field, and a
 /// URL carrying anything else lands on an EMPTY one.
 #[tokio::test]

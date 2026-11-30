@@ -443,6 +443,60 @@ pub async fn invite(
     .await
 }
 
+/// `POST /admin/link` — a signup link for somebody the operator is texting.
+///
+/// The third door in, beside approving a waitlist row and inviting an address:
+/// a code minted with NO PERSON BEHIND IT, handed back as the `?invite=` link
+/// the emailed invite already carries, so a phone number is enough. It is the
+/// CLI's `invite` command with a button on it, which is why it touches no user
+/// row and mails nothing: the person shows up on the ledger when they sign up,
+/// the same way a CLI code's does.
+///
+/// SHORT-LIVED ON PURPOSE (see [`invites::LINK_TTL_HOURS`]). A text thread is
+/// forwarded, screenshotted, and backed up to places an inbox is not, so the
+/// link lives a day instead of the emailed code's month. Single use either way.
+///
+/// THE PAGE IS THE ONLY COPY. The answer renders the link rather than
+/// redirecting to it, because a redirect would put a live code in a URL this
+/// service then logs and the browser keeps in history. A refresh of this POST
+/// mints a fresh link, which costs nothing: the unused one lapses tomorrow.
+/// No confirmation page either: there is no address to check against
+/// anything, and one click is the point.
+pub async fn link(State(state): State<ControlState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return signed_out(&state);
+    }
+    if !same_origin(&state, &headers) {
+        return cross_origin(&state, &headers);
+    }
+    let back = back(&body, Place::users(views::Filter::All));
+
+    let minted = match invites::mint() {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::error!(error = %e, "the system random source failed");
+            return refuse(&state, &back, STORE_TROUBLE).await;
+        }
+    };
+    let expires_at = Utc::now() + chrono::Duration::hours(invites::LINK_TTL_HOURS);
+    let invite_id = match state
+        .store()
+        .insert_invite(&minted.code_hash, expires_at, None)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::error!(error = %e, "recording a signup link failed");
+            return refuse(&state, &back, STORE_TROUBLE).await;
+        }
+    };
+    // PRIVACY: the invite id. The code and the link holding it are in scope
+    // and go nowhere but the page.
+    tracing::info!(invite_id, "minted a signup link");
+    let url = crate::resend::invite_link(&minted.code, &state.config().public_url);
+    view(&state, &back, Some(Banner::Link(&url))).await
+}
+
 /// `POST /admin/approve` — let one person in.
 ///
 /// The store's own guard decides whether this call is the one that approves:

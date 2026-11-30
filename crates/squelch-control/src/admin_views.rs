@@ -400,6 +400,9 @@ pub enum Banner<'a> {
     Stop(&'a str),
     Done(Done),
     Saved,
+    /// A signup link just minted by `POST /admin/link`. The ONLY time its code
+    /// is ever shown: nothing stores the plaintext, so this page is the copy.
+    Link(&'a str),
 }
 
 impl<'a> Banner<'a> {
@@ -428,6 +431,7 @@ fn banner(b: Option<Banner>) -> String {
             escape_html(d.sentence())
         ),
         Some(Banner::Saved) => r#"<p class="ok" role="status">Saved.</p>"#.to_string(),
+        Some(Banner::Link(url)) => link_out(url),
     }
 }
 
@@ -443,6 +447,7 @@ fn icon(paths: &str) -> String {
 
 const IC_OVERVIEW: &str = r#"<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>"#;
 const IC_USERS: &str = r#"<circle cx="6" cy="5.75" r="2.25"/><path d="M1.75 13c.5-2.2 2.2-3.4 4.25-3.4s3.75 1.2 4.25 3.4"/><path d="M10.5 3.6a2.25 2.25 0 0 1 0 4.3M12.1 9.9c1.15.5 1.95 1.6 2.2 3.1"/>"#;
+const IC_LINK: &str = r#"<path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6"/><path d="M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6"/>"#;
 const IC_INVITE: &str = r#"<circle cx="6.5" cy="5.5" r="2.5"/><path d="M1.75 13.25c.55-2.4 2.45-3.75 4.75-3.75 1.3 0 2.45.4 3.3 1.15"/><path d="M12.5 8.5v5M10 11h5"/>"#;
 const IC_FEATURES: &str =
     r#"<rect x="1.5" y="4.5" width="13" height="7" rx="3.5"/><circle cx="11" cy="8" r="2"/>"#;
@@ -562,6 +567,40 @@ fn invite_pop(here: &Place) -> String {
         icon = icon(IC_INVITE),
         next = escape_html(&here.href()),
         ttl = crate::invites::DEFAULT_TTL_DAYS,
+    )
+}
+
+/// The button that mints a signup link. A plain form, so it works with no
+/// script; the answer is this page again with [`link_out`] over it.
+fn link_button(here: &Place) -> String {
+    format!(
+        r#"<form class="mint-link" method="post" action="/admin/link">
+<input type="hidden" name="{NEXT_FIELD}" value="{next}">
+<button type="submit" class="button">{icon}Make a signup link</button>
+</form>"#,
+        icon = icon(IC_LINK),
+        next = escape_html(&here.href()),
+    )
+}
+
+/// A freshly minted signup link, laid out to be texted: the link in a field
+/// that selects whole, a Copy button (`admin.js` makes it copy; without the
+/// script it does nothing and the field is still there), and an `sms:` link
+/// that opens Messages with the link already in the body.
+///
+/// `sms:?&body=` is the spelling both iOS and macOS Messages read; the `?&`
+/// is not a typo, it is the empty recipient Apple's parser wants.
+fn link_out(url: &str) -> String {
+    let text = format!("Here's your Passband invite: {url}");
+    format!(
+        r#"<div class="ok link-out" role="status">
+<p>Signup link made. It skips the waitlist, works once, and expires in {hours} hours. This is the only time it is shown.</p>
+<input class="link" type="text" readonly value="{url}" aria-label="Signup link" autocomplete="off" spellcheck="false">
+<div class="link-actions"><button type="button" class="button" data-copy="{url}">Copy</button><a class="button" href="sms:?&amp;body={sms}">Text it</a></div>
+</div>"#,
+        hours = crate::invites::LINK_TTL_HOURS,
+        url = escape_html(url),
+        sms = escape_html(&crate::pages::percent_encode(&text)),
     )
 }
 
@@ -1349,7 +1388,7 @@ pub fn admin_users(
         "Waitlist and accounts",
         "Users",
         None,
-        &invite_pop(&here),
+        &format!("{}{}", link_button(&here), invite_pop(&here)),
         false,
     );
     let content = match rows {

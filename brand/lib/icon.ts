@@ -28,15 +28,18 @@ const fill = (f: string | [string, string]) =>
 
 const inDark = (value: unknown) => [{ appearance: "dark", value }];
 
-const layers = {
-  "flap.svg": () => svgDoc(C, C, `<path d="${G.FLAP_PATH}" fill="${P.ICE}"/>`),
-  "body.svg": () => svgDoc(C, C, `<path d="${G.BODY_PATH}" fill="url(#b)"/>`, linear("b", P.DEEP, 0, G.TOP, 0, G.BOT)),
-  "band.svg": () => svgDoc(C, C, `<path d="${G.BAND_PATH}" fill="url(#h)"/>`, linear("h", P.SUN, 0, G.BELL_TOP, 0, G.BOT)),
+// Every layer is drawn at the tile scale (geometry.ts, TILE_SPAN).
+const layers = (span: number) => ({
+  "flap.svg": () => svgDoc(C, C, G.onTile(`<path d="${G.FLAP_PATH}" fill="${P.ICE}"/>`, span)),
+  "body.svg": () =>
+    svgDoc(C, C, G.onTile(`<path d="${G.BODY_PATH}" fill="url(#b)"/>`, span), linear("b", P.DEEP, 0, G.TOP, 0, G.BOT)),
+  "band.svg": () =>
+    svgDoc(C, C, G.onTile(`<path d="${G.BAND_PATH}" fill="url(#h)"/>`, span), linear("h", P.SUN, 0, G.BELL_TOP, 0, G.BOT)),
   // The bars' opacity stays in the SVG for light. A dark fill replaces the
   // SVG's paint, opacity included, so dark sets the layer's own.
   "bars.svg": () =>
-    svgDoc(C, C, G.BARS.map((b) => `<path d="${G.barPath(b)}" fill="${P.BAR}" opacity="${P.BAR_OPACITY}"/>`).join("")),
-};
+    svgDoc(C, C, G.onTile(G.BARS.map((b) => `<path d="${G.barPath(b)}" fill="${P.BAR}" opacity="${P.BAR_OPACITY}"/>`).join(""), span)),
+});
 
 /** Icon Composer's document. Group and layer order is top to bottom. */
 function iconJson({ bars }: { bars: boolean }) {
@@ -69,11 +72,12 @@ function iconJson({ bars }: { bars: boolean }) {
   };
 }
 
-/** Writes the bundle. bars: false is the small-size drawing. */
-export function writeIcon(dir: string, { bars = true } = {}) {
+/** Writes the bundle. bars: false is the small-size drawing; span overrides
+    how much of the tile the envelope covers (for comparisons). */
+export function writeIcon(dir: string, { bars = true, span = G.TILE_SPAN } = {}) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "Assets"), { recursive: true });
-  for (const [f, draw] of Object.entries(layers)) {
+  for (const [f, draw] of Object.entries(layers(span))) {
     if (f === "bars.svg" && !bars) continue;
     writeFileSync(join(dir, "Assets", f), draw());
   }

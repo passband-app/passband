@@ -23,6 +23,9 @@ A closed envelope with a passband inside it.
 - **The tile** is a warm off-white. In the app icon the system derives its
   gradient from one colour.
 - **The body** is a deep blue rounded rectangle, sitting a little below centre.
+  On the app icon's tile the envelope spans 72% of the tile's width
+  (`TILE_SPAN` in `lib/geometry.ts`); the tile-less marks use the same drawing
+  in their own frame.
 - **The passband** is a warm, flat-topped bell rising from the two lower
   corners, with its floor running the full width. It is the filter: the band
   of frequencies that gets through.
@@ -82,8 +85,10 @@ Each is one evenodd path of about 3KB, small enough to paste inline.
 | bars | `#ffd8b6` at 45% | |
 | flap | `#7d9ab2`, translucency 0.85 | smoked steel-blue glass |
 | flap, flat files | `#809db5` | the dark flap as the glass renders it |
-| name, on light | `#1d2430` | the site's ink |
-| name, on dark | `#e9eef5` | the site's ink on its night palette |
+| name, on light | `#3d8fbd` to `#16577a` | the body's own ramp, ascenders to baseline |
+| name, on dark | `#a6d8f2` to `#5aa8d6` | the same ramp lifted for dark grounds |
+| ink, on light | `#1d2430` | the site's ink; the single-colour marks |
+| ink, on dark | `#e9eef5` | the site's ink on its night palette |
 
 Dark is its own palette, not the day envelope on a dark tile. The scene goes
 to dusk: the body deepens, the band turns from peach to a warm glow, and the
@@ -120,18 +125,21 @@ Mono PNGs come in ink (`#1d2430`) and white.
 - Every mark shares one frame, the envelope plus a small margin: exactly
   **3:2** (739.2 x 492.8 units; PNGs 256x171, 512x341, 1024x683). The old
   mark was 1024x557.
-- Horizontal lockup: about **5.4:1** (2647.6 x 492.8). Stacked: about
-  **1.5:1** (1212.6 x 804.8). Wordmark: about **4.8:1**.
+- Horizontal lockup: about **5.4:1** (2667 x 492.8). Stacked: about
+  **1.5:1** (1212.6 x 804.8). Wordmark: about **4.8:1** (1817 x 379.8).
 - The lockups are sized against the name's cap height (the P). Horizontal:
-  the envelope is 1.5 cap heights tall, its flat bottom sits on the baseline
-  (the name has no descenders), and it sits 0.55 cap heights from the P.
+  the envelope is 1.45 cap heights tall, its flat bottom sits on the baseline
+  (the name has no descenders), and it sits 0.5 cap heights from the P.
   Stacked: the envelope is 2.2 cap heights tall, centred, 0.5 cap heights
   above the P.
 - **Clear space**: one cap height on every side of a lockup, and a quarter of
   the envelope's height round a mark. The files carry only a small margin, not
   the clear space.
 - The name is Newsreader at weight 500 and optical size 24, the site's own
-  variable font, outlined, so no file needs the font. It is set as
+  variable font, outlined, so no file needs the font. It is filled with the
+  envelope body's own blue ramp, top to baseline, so the name reads as made of
+  the same material as the mark (lifted for dark grounds). The day mark is
+  used on both grounds; dusk is the app icon's dark appearance only. It is set as
   `Passband` (`NAME` in `lib/type.ts`); the site's nav currently sets it
   lowercase.
 

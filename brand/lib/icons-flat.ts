@@ -13,7 +13,7 @@ export function flatIcon({ dark = false, bars = true, pal }: { dark?: boolean; b
   return svgDoc(
     G.CANVAS,
     G.CANVAS,
-    `<rect width="${G.CANVAS}" height="${G.CANVAS}" fill="url(#t)"/>${env.body}`,
+    `<rect width="${G.CANVAS}" height="${G.CANVAS}" fill="url(#t)"/>${G.onTile(env.body)}`,
     tile + env.defs,
   );
 }

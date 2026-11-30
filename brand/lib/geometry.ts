@@ -177,5 +177,17 @@ export const FLAP_PATH = (() => {
   );
 })();
 
+/** On the app icon's tile the envelope is drawn larger than the geometry
+    above, scaled about its own centre, so it spans TILE_SPAN of the tile's
+    width. Tile-less assets (marks, lockups, motion) use the geometry as is. */
+export const TILE_SPAN = 0.72;
+export const tileScale = (span = TILE_SPAN) => (span * CANVAS) / (X1 - X0);
+/** Wraps tile content so it is drawn at the tile scale. */
+export function onTile(content: string, span = TILE_SPAN): string {
+  const k = tileScale(span);
+  const cy = (TOP + BOT) / 2;
+  return `<g transform="translate(${n(CX)} ${n(cy)}) scale(${Math.round(k * 10000) / 10000}) translate(${n(-CX)} ${n(-cy)})">${content}</g>`;
+}
+
 /** The envelope's bounding box, for trimming the marks. */
 export const BOX = { x: X0, y: TOP, w: X1 - X0, h: BOT - TOP };

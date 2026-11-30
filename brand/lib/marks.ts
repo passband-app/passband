@@ -41,9 +41,9 @@ export const markLine = () => monoDoc(linePath());
 /** Horizontal: the envelope is this many cap heights tall. Its flat bottom
     sits on the baseline (the name has no descenders), and its top clears the
     ascenders by about half a cap height. */
-export const H_RATIO = 1.5;
+export const H_RATIO = 1.45;
 /** Horizontal: space between the envelope and the P, in cap heights. */
-export const H_GAP = 0.55;
+export const H_GAP = 0.5;
 /** Stacked: the envelope is this many cap heights tall, centred over the name. */
 export const S_RATIO = 2.2;
 /** Stacked: space between the envelope's floor and the top of the P. */
@@ -54,7 +54,16 @@ export const CLEAR_SPACE = 1;
 const CAP = 1340 / 2000; // Newsreader's cap height per em
 
 type Surface = "light" | "dark";
-const inkFor = (s: Surface) => (s === "light" ? P.INK : P.INK_ON_DARK);
+
+/** The name's fill: the body's ramp, run over the word's own bounds from the
+    ascenders to the baseline. Returns the gradient def and the paint. */
+function nameFill(s: Surface): { def: string; paint: string } {
+  const [top, bottom] = P.NAME_RAMP[s];
+  return {
+    def: `<linearGradient id="nm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>`,
+    paint: "url(#nm)",
+  };
+}
 
 export function wordmark(surface: Surface): string {
   // Set at a size whose cap height matches the horizontal lockup's.
@@ -65,7 +74,8 @@ export function wordmark(surface: Surface): string {
   const h = w.ascender + m * 2 + 6; // round letters overshoot the baseline a hair
   const x0 = w.inkL - m;
   const wd = w.inkR - w.inkL + 2 * m;
-  return svgDoc(wd, h, `<path fill="${inkFor(surface)}" d="${w.d}"/>`, "", `${n(x0)} ${n(top)} ${n(wd)} ${n(h)}`);
+  const f = nameFill(surface);
+  return svgDoc(wd, h, `<path fill="${f.paint}" d="${w.d}"/>`, f.def, `${n(x0)} ${n(top)} ${n(wd)} ${n(h)}`);
 }
 
 export function lockupHorizontal(surface: Surface): string {
@@ -76,8 +86,9 @@ export function lockupHorizontal(surface: Surface): string {
   const x0 = G.X0 - MARGIN;
   const wd = tx + w.inkR + MARGIN - x0;
   const h = G.BOX.h + 2 * MARGIN;
-  const body = `${e.body}<path fill="${inkFor(surface)}" transform="translate(${n(tx)} ${n(G.BOT)})" d="${w.d}"/>`;
-  return svgDoc(wd, h, body, e.defs, `${n(x0)} ${n(G.TOP - MARGIN)} ${n(wd)} ${n(h)}`);
+  const f = nameFill(surface);
+  const body = `${e.body}<path fill="${f.paint}" transform="translate(${n(tx)} ${n(G.BOT)})" d="${w.d}"/>`;
+  return svgDoc(wd, h, body, e.defs + f.def, `${n(x0)} ${n(G.TOP - MARGIN)} ${n(wd)} ${n(h)}`);
 }
 
 export function lockupStacked(surface: Surface): string {
@@ -90,8 +101,9 @@ export function lockupStacked(surface: Surface): string {
   const x1 = Math.max(G.X1, tx + w.inkR) + MARGIN;
   const y0 = G.TOP - MARGIN;
   const h = base + 6 + MARGIN - y0;
-  const body = `${e.body}<path fill="${inkFor(surface)}" transform="translate(${n(tx)} ${n(base)})" d="${w.d}"/>`;
-  return svgDoc(x1 - x0, h, body, e.defs, `${n(x0)} ${n(y0)} ${n(x1 - x0)} ${n(h)}`);
+  const f = nameFill(surface);
+  const body = `${e.body}<path fill="${f.paint}" transform="translate(${n(tx)} ${n(base)})" d="${w.d}"/>`;
+  return svgDoc(x1 - x0, h, body, e.defs + f.def, `${n(x0)} ${n(y0)} ${n(x1 - x0)} ${n(h)}`);
 }
 
 /** A horizontal lockup around any mark drawn in canvas coordinates, with its

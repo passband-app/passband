@@ -1,11 +1,12 @@
 // Writes candidate assets to a folder for review, without touching the
-// generated defaults. bun run candidates.ts <out-dir>
+// generated defaults. bun run candidates.ts <out-dir> <N|M>
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const out = process.argv[2];
-if (!out) throw new Error("usage: bun run candidates.ts <out-dir>");
+const set = process.argv[3];
+if (!out || !["N", "M"].includes(set)) throw new Error("usage: bun run candidates.ts <out-dir> <N|M>");
 mkdirSync(out, { recursive: true });
 
 // ---- the filled mono mark with more hand (N), beside the name ----------------
@@ -48,50 +49,149 @@ const LOCKUPS: Record<string, { label: string; mark: (s: Surf) => string }> = {
 // The marks alone, for the one that replaces mark-mono.
 import { FRAME } from "./lib/marks";
 import { svgDoc } from "./lib/svg";
-for (const [id, { mark }] of Object.entries(LOCKUPS))
+for (const [id, { mark }] of set === "N" ? Object.entries(LOCKUPS) : [])
   for (const s of ["light", "dark"] as Surf[])
     writeFileSync(join(out, `${id}-mark${s === "dark" ? "-on-dark" : ""}.svg`), svgDoc(FRAME.w, FRAME.h, mark(s), "", `${FRAME.x} ${FRAME.y} ${FRAME.w} ${FRAME.h}`));
 const index: string[] = [];
-for (const [id, { label, mark }] of Object.entries(LOCKUPS)) {
+for (const [id, { label, mark }] of set === "N" ? Object.entries(LOCKUPS) : []) {
   writeFileSync(join(out, `${id}.svg`), lockupWith(mark("light"), "", ink("light"), FLAT));
   writeFileSync(join(out, `${id}-on-dark.svg`), lockupWith(mark("dark"), "", ink("dark"), FLAT));
   index.push(`${id}\t${label}`);
 }
-writeFileSync(join(out, "index.tsv"), index.join("\n") + "\n");
-console.log("wrote lockup candidates");
+if (set === "N") writeFileSync(join(out, "index.tsv"), index.join("\n") + "\n");
 
-// ---- the full-colour mark with the name blended to it (G) --------------------
-// The rich flat mark as it is; the name takes colour from it. Gradients run
-// over the word's own bounds: vertical from the ascenders to the baseline, or
-// horizontal along the word from the end nearest the mark.
-import { DUSK_FLAT, flatEnvelope } from "./lib/flat";
+// ---- the full drawing in one hue (M) -----------------------------------------
+// The real envelope (gradients, frosted flap, bars) remapped onto one hue,
+// beside the name. M1 is the literal answer: the default lockup through a
+// luminance greyscale filter, nothing tuned.
+import { flatEnvelope, type FlatPalette } from "./lib/flat";
+import { lockupHorizontal } from "./lib/marks";
+import * as G from "./lib/geometry";
 
-const RICH_LOCKUP = { ratio: 1.45, gap: 0.5 };
-type Ramp = { dir: "v" | "h"; stops: [number, string][] } | string;
-const grad = (r: Exclude<Ramp, string>) => {
-  const [x2, y2] = r.dir === "v" ? [0, 1] : [1, 0];
-  return `<linearGradient id="tg" x1="0" y1="0" x2="${x2}" y2="${y2}">${r.stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("")}</linearGradient>`;
+const mix = (a: string, b: string, k: number) => tint(a, b, k); // k of a, rest b
+const W = "#ffffff";
+type MDef = {
+  label: string;
+  pal?: Record<Surf, FlatPalette>;
+  flat?: Record<Surf, { body: string; band: string; bars: string; flap: string; edge: string }>;
+  name: Record<Surf, string | [string, string]>;
 };
-const G_SET: Record<string, { label: string; light: Ramp; dark: Ramp }> = {
-  G1: { label: "vertical, the body's own ramp", light: { dir: "v", stops: [[0, "#3d8fbd"], [1, "#16577a"]] }, dark: { dir: "v", stops: [[0, "#a6d8f2"], [1, "#5aa8d6"]] } },
-  G2: { label: "vertical, ink easing into deep blue", light: { dir: "v", stops: [[0, P.INK], [1, "#16577a"]] }, dark: { dir: "v", stops: [[0, P.INK_ON_DARK], [1, "#9cc8e6"]] } },
-  G3: { label: "horizontal, body blue at the mark warming to rose at the end", light: { dir: "h", stops: [[0, "#16577a"], [1, "#c0605c"]] }, dark: { dir: "h", stops: [[0, "#7cc4e8"], [1, "#ffa58a"]] } },
-  G4: { label: "vertical, blue above warming to the band's rose at the baseline", light: { dir: "v", stops: [[0, "#16577a"], [0.45, "#2b6488"], [1, "#c8645f"]] }, dark: { dir: "v", stops: [[0, "#8cc8ea"], [0.45, "#a9c3d8"], [1, "#ff9f8a"]] } },
-  G5: { label: "flat deep body blue (control)", light: "#16577a", dark: "#7cc4e8" },
-  G6: { label: "horizontal, body blue at the mark resolving into ink by the middle", light: { dir: "h", stops: [[0, "#1f6690"], [0.5, P.INK], [1, P.INK]] }, dark: { dir: "h", stops: [[0, "#7cc4e8"], [0.5, P.INK_ON_DARK], [1, P.INK_ON_DARK]] } },
+const inkT = (k: number) => mix(P.INK, W, k);
+const darkT = (k: number) => mix(P.INK_ON_DARK, GROUND.dark, k);
+const M_SET: Record<string, MDef> = {
+  M2: {
+    label: "monotone in ink, tuned: dark body, light band, mid bars, pale frosted flap",
+    pal: {
+      light: {
+        deep: [[0, inkT(0.8)], [1, P.INK]], sun: [[0, inkT(0.2)], [1, inkT(0.34)]],
+        bar: P.INK, barOpacity: 0.42,
+        frost: { ice: inkT(0.07), lo: 0.45, hi: 0.85, max: 0.8 }, edge: { color: W, width: 5, opacity: 0.9 },
+      },
+      dark: {
+        deep: [[0, darkT(0.36)], [1, darkT(0.2)]], sun: [[0, darkT(0.92)], [1, darkT(0.74)]],
+        bar: GROUND.dark, barOpacity: 0.42,
+        frost: { ice: darkT(0.82), lo: 0.3, hi: 0.75, max: 0.75 }, edge: { color: P.INK_ON_DARK, width: 5, opacity: 0.7 },
+      },
+    },
+    name: { light: P.INK, dark: P.INK_ON_DARK },
+  },
+  M2b: {
+    label: "M2 with the name in a subtle ink ramp",
+    name: { light: [inkT(0.78), P.INK], dark: [P.INK_ON_DARK, darkT(0.72)] },
+  },
+  M3: {
+    label: "monotone in the brand blue, name in the body's ramp",
+    pal: {
+      light: {
+        deep: [[0, "#3d8fbd"], [1, "#16577a"]], sun: [[0, "#d6ecf8"], [1, "#a9d2ea"]],
+        bar: "#16577a", barOpacity: 0.4,
+        frost: { ice: "#eef7fc", lo: 0.45, hi: 0.85, max: 0.8 }, edge: { color: W, width: 5, opacity: 0.9 },
+      },
+      dark: {
+        deep: [[0, "#3d8fbd"], [1, "#1f5d86"]], sun: [[0, "#cfe9f8"], [1, "#94c9e8"]],
+        bar: "#0b2a44", barOpacity: 0.42,
+        frost: { ice: "#e3f2fa", lo: 0.3, hi: 0.75, max: 0.75 }, edge: { color: "#eef7fc", width: 5, opacity: 0.8 },
+      },
+    },
+    name: { light: ["#3d8fbd", "#16577a"], dark: ["#a6d8f2", "#5aa8d6"] },
+  },
+  M4: {
+    label: "M2 posterised: four flat tones, no gradient, no blur",
+    flat: {
+      light: { body: P.INK, band: inkT(0.3), bars: inkT(0.62), flap: inkT(0.1), edge: W },
+      dark: { body: darkT(0.3), band: darkT(0.8), bars: darkT(0.5), flap: darkT(0.95), edge: GROUND.dark },
+    },
+    name: { light: P.INK, dark: P.INK_ON_DARK },
+  },
+  M5: {
+    label: "inverted: a pale envelope with the band as the dark signal",
+    pal: {
+      light: {
+        deep: [[0, inkT(0.1)], [1, inkT(0.2)]], sun: [[0, inkT(0.85)], [1, P.INK]],
+        bar: W, barOpacity: 0.3,
+        frost: { ice: "#f6f7f9", lo: 0.2, hi: 0.6, max: 0.55 }, edge: { color: inkT(0.45), width: 3, opacity: 1 },
+      },
+      dark: {
+        deep: [[0, darkT(0.3)], [1, darkT(0.18)]], sun: [[0, darkT(1)], [1, darkT(0.85)]],
+        bar: GROUND.dark, barOpacity: 0.35,
+        frost: { ice: darkT(0.42), lo: 0.3, hi: 0.8, max: 0.6 }, edge: { color: darkT(0.7), width: 3, opacity: 1 },
+      },
+    },
+    name: { light: P.INK, dark: P.INK_ON_DARK },
+  },
 };
-// On a dark page the day mark reads better than the dusk one: dusk's deep
-// body sinks into the ground at nav size. G_DARK_MARK=dusk to compare.
-const darkMark = process.env.G_DARK_MARK === "dusk" ? DUSK_FLAT : undefined;
-const gIndex: string[] = [];
-for (const [id, g] of Object.entries(G_SET)) {
-  for (const s of ["light", "dark"] as Surf[]) {
-    const ramp = g[s];
-    const env = flatEnvelope({ id: "m", pal: s === "dark" ? darkMark : undefined });
-    const fill = typeof ramp === "string" ? ramp : "url(#tg)";
-    const defs = env.defs + (typeof ramp === "string" ? "" : grad(ramp));
-    writeFileSync(join(out, `${id}${s === "dark" ? "-on-dark" : ""}.svg`), lockupWith(env.body, defs, fill, RICH_LOCKUP));
-  }
-  gIndex.push(`${id}\t${g.label}`);
+M_SET.M2b.pal = M_SET.M2.pal;
+
+/** The posterised drawing: the real shapes as flat fills, the flap set off
+    by a cut in the ground colour. */
+function posterMark(c: { body: string; band: string; bars: string; flap: string; edge: string }) {
+  return (
+    `<path d="${G.BODY_PATH}" fill="${c.body}"/><path d="${G.BAND_PATH}" fill="${c.band}"/>` +
+    G.BARS.map((b) => `<path d="${G.barPath(b)}" fill="${c.bars}"/>`).join("") +
+    `<path d="${G.FLAP_PATH}" fill="${c.flap}" stroke="${c.edge}" stroke-width="14" stroke-linejoin="round"/>`
+  );
 }
-writeFileSync(join(out, "index-g.tsv"), gIndex.join("\n") + "\n");
+
+function nameGrad(n: string | [string, string]) {
+  if (typeof n === "string") return { def: "", paint: n };
+  return {
+    def: `<linearGradient id="nm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${n[0]}"/><stop offset="1" stop-color="${n[1]}"/></linearGradient>`,
+    paint: "url(#nm)",
+  };
+}
+
+if (set === "M") {
+  const mIndex: string[] = ["M1\tliteral: the default lockup through a luminance greyscale filter"];
+  const frame = `${FRAME.x} ${FRAME.y} ${FRAME.w} ${FRAME.h}`;
+  // M1: the default lockup and mark, filtered.
+  const grey = (svg: string) =>
+    svg.replace(/(<svg[^>]*>)/, `$1<filter id="gs" color-interpolation-filters="sRGB"><feColorMatrix type="luminanceToAlpha"/></filter>`)
+      .replace(/<filter id="gs"[^]*?<\/filter>/, `<filter id="gs" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>`)
+      .replace(/(<\/filter>)([^]*)(<\/svg>)/, (_m, a, body, c) => `${a}<g filter="url(#gs)">${body}</g>${c}`);
+  for (const s of ["light", "dark"] as Surf[]) {
+    const sfx = s === "dark" ? "-on-dark" : "";
+    writeFileSync(join(out, `M1${sfx}.svg`), grey(lockupHorizontal(s)));
+    const e = flatEnvelope();
+    writeFileSync(join(out, `M1-mark${sfx}.svg`), grey(svgDoc(FRAME.w, FRAME.h, e.body, e.defs, frame)));
+  }
+  for (const [id, m] of Object.entries(M_SET)) {
+    for (const s of ["light", "dark"] as Surf[]) {
+      const sfx = s === "dark" ? "-on-dark" : "";
+      let body: string, defs: string;
+      if (m.flat) {
+        body = posterMark(m.flat[s]);
+        defs = "";
+      } else {
+        const e = flatEnvelope({ id: "m", pal: m.pal![s] });
+        body = e.body;
+        defs = e.defs;
+      }
+      const nm = nameGrad(m.name[s]);
+      writeFileSync(join(out, `${id}${sfx}.svg`), lockupWith(body, defs + nm.def, nm.paint, { ratio: 1.45, gap: 0.5 }));
+      writeFileSync(join(out, `${id}-mark${sfx}.svg`), svgDoc(FRAME.w, FRAME.h, body, defs, frame));
+    }
+    mIndex.push(`${id}\t${m.label}`);
+  }
+  writeFileSync(join(out, "index.tsv"), mIndex.join("\n") + "\n");
+}
+console.log(`wrote ${set} candidates`);

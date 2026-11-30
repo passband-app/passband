@@ -61,6 +61,11 @@ export const DUSK_FLAP_TRANSLUCENCY = 0.85;
 /** The dark flap as the glass renders it, sampled, for the flat SVGs. */
 export const DUSK_ICE_FLAT = "#809db5";
 
+/** The name in the lockups and wordmark: the body's own ramp, top to
+    baseline, so the name reads as the envelope's material. On dark grounds
+    the same ramp lifted. */
+export const NAME_RAMP = { light: ["#3d8fbd", "#16577a"], dark: ["#a6d8f2", "#5aa8d6"] } as const;
+
 /** Type colours, the site's: ink on light surfaces, ink on dark. */
 export const INK = "#1d2430";
 export const INK_ON_DARK = "#e9eef5";

@@ -51,6 +51,12 @@ const GROUP: usize = 4;
 /// stolen today is worth nothing by the time it is ground through.
 pub const DEFAULT_TTL_DAYS: i64 = 30;
 
+/// How long a signup LINK lives, in hours. A link is made to be texted to
+/// somebody the operator is talking to right now, and it sits in a message
+/// thread rather than an inbox, so it is meant to be used today. A day covers
+/// "I'll do it tonight" and leaves nothing lying around in an old thread.
+pub const LINK_TTL_HOURS: i64 = 24;
+
 /// A minted code, plaintext and hash together, handed to exactly one caller.
 /// No `Debug`: the plaintext must not be formattable into a log line by
 /// accident, and the hash is not for logs either.

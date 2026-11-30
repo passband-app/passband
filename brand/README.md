@@ -72,23 +72,35 @@ Each is one evenodd path of about 3KB, small enough to paste inline.
 | band, floor | `#ef8a8a` | |
 | bars | `#ffe1c8` at 35% | laid over the band |
 | flap, light icon | `#d8eef9` | the glass layer's fill; the renderer lightens it |
-| flap, dark icon | `srgb 0.80, 0.91, 0.97` | dark-appearance fill specialization |
 | flap, flat files | `#e0f2fb` | the flap as the glass renders it |
 | tile | `srgb 0.96, 0.95, 0.92` | Icon Composer automatic gradient |
 | tile, flat light | `#f4f2eb` to `#dddad2` | sampled from the render |
 | tile, flat dark | `#323233` to `#131414` | sampled from the render |
+| **dark (dusk)** | | |
+| body | `#1f5d86` to `#0b2a44` | the brand blue at its deep end |
+| band | `#ffa35e` to `#ef5f8c` | warm orange glowing to pink |
+| bars | `#ffd8b6` at 45% | |
+| flap | `#7d9ab2`, translucency 0.85 | smoked steel-blue glass |
+| flap, flat files | `#809db5` | the dark flap as the glass renders it |
 | name, on light | `#1d2430` | the site's ink |
 | name, on dark | `#e9eef5` | the site's ink on its night palette |
+
+Dark is its own palette, not the day envelope on a dark tile. The scene goes
+to dusk: the body deepens, the band turns from peach to a warm glow, and the
+glass smokes over. In the bundle the envelope is three layers (body, band,
+bars) so each takes its own dark fill; Icon Composer's dark gradients have
+exactly two stops. The light appearance draws each layer's own SVG paint, so
+it is unchanged by the split.
 
 ## Files
 
 | file | what it is | use |
 |---|---|---|
-| `icon/Passband.icon` | the app icon, layered, with the dark specialization | Mac and iOS app |
+| `icon/Passband.icon` | the app icon: glass flap over body, band and bars layers, with the dusk dark appearance | Mac and iOS app |
 | `icon/Passband-small.icon` | the same without bars | source of the 16 and 32px rasters |
 | `png/icon-N.png`, `png/icon-dark-N.png` | rounded tile, rendered by `ictool` with the real glass, N = 16 to 1024 | documents, store listings, anywhere a finished icon is shown |
 | `png/icon-square-N.png`, `png/icon-square-dark-N.png` | full-bleed square, N = 180, 512, 1024 | `apple-touch-icon`, link unfurls, social avatars: anything that applies its own mask |
-| `svg/icon.svg`, `svg/icon-dark.svg` | full-bleed square tile, flat flap | where a vector is required |
+| `svg/icon.svg`, `svg/icon-dark.svg` | full-bleed square tile, flat flap; dark in the dusk palette | where a vector is required |
 | `svg/icon-small.svg`, `svg/icon-small-dark.svg` | the same without bars | favicons |
 | `svg/mark.svg`, `png/mark-N.png` | the envelope alone, full colour, transparent ground | light and dark surfaces alike |
 | `svg/mark-mono.svg`, `png/mark-mono[-white]-N.png` | single colour, filled | signup masthead, tinted contexts, print, stamps |

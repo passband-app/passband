@@ -4,12 +4,12 @@
 
 import * as G from "./geometry";
 import * as P from "./palette";
-import { flatEnvelope } from "./flat";
+import { DUSK_FLAT, flatEnvelope, type FlatPalette } from "./flat";
 import { linear, svgDoc } from "./svg";
 
-export function flatIcon({ dark = false, bars = true } = {}): string {
+export function flatIcon({ dark = false, bars = true, pal }: { dark?: boolean; bars?: boolean; pal?: FlatPalette } = {}): string {
   const tile = linear("t", dark ? P.TILE_DARK : P.TILE, 0, 0, 0, G.CANVAS);
-  const env = flatEnvelope({ bars });
+  const env = flatEnvelope({ bars, pal: pal ?? (dark ? DUSK_FLAT : undefined) });
   return svgDoc(
     G.CANVAS,
     G.CANVAS,

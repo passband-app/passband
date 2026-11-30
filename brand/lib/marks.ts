@@ -93,3 +93,21 @@ export function lockupStacked(surface: Surface): string {
   const body = `${e.body}<path fill="${inkFor(surface)}" transform="translate(${n(tx)} ${n(base)})" d="${w.d}"/>`;
   return svgDoc(x1 - x0, h, body, e.defs, `${n(x0)} ${n(y0)} ${n(x1 - x0)} ${n(h)}`);
 }
+
+/** A horizontal lockup around any mark drawn in canvas coordinates, with its
+    own proportions. Used for candidates; the default lockup is above. */
+export function lockupWith(
+  markBody: string,
+  defs: string,
+  ink: string,
+  { ratio = H_RATIO, gap = H_GAP }: { ratio?: number; gap?: number } = {},
+): string {
+  const C = G.BOX.h / ratio;
+  const w = setWord(C / CAP);
+  const tx = G.X1 + gap * C - w.inkL;
+  const x0 = G.X0 - MARGIN;
+  const wd = tx + w.inkR + MARGIN - x0;
+  const h = G.BOX.h + 2 * MARGIN;
+  const body = `${markBody}<path fill="${ink}" transform="translate(${n(tx)} ${n(G.BOT)})" d="${w.d}"/>`;
+  return svgDoc(wd, h, body, defs, `${n(x0)} ${n(G.TOP - MARGIN)} ${n(wd)} ${n(h)}`);
+}

@@ -29,8 +29,8 @@ export const FLAP_FROST = {
   max: 0.85,
 };
 /** RGB passes through; alpha becomes the luminance ramp from lo to hi, scaled to max. */
-function frostMatrix(): string {
-  const { lo, hi, max } = FLAP_FROST;
+function frostMatrix(f: { lo: number; hi: number; max: number } = FLAP_FROST): string {
+  const { lo, hi, max } = f;
   const s = max / (hi - lo);
   const o = -lo * s;
   const r = (v: number) => (Math.round(v * 10000) / 10000).toString();
@@ -45,7 +45,39 @@ function frostMatrix(): string {
 /** The flap's even outline. */
 export const FLAP_EDGE = { color: "#f4fbff", width: 5, opacity: 0.9 };
 
+/** Colours for the flat drawing. The default is the light icon; a dark
+    appearance passes its own. */
+export type FlatPalette = {
+  deep: P.Stop[];
+  sun: P.Stop[];
+  bar: string;
+  barOpacity: number;
+  frost: { ice: string; lo: number; hi: number; max: number };
+  edge: { color: string; width: number; opacity: number };
+};
+
+export const LIGHT_FLAT: FlatPalette = {
+  deep: P.DEEP,
+  sun: P.SUN,
+  bar: P.BAR,
+  barOpacity: P.BAR_OPACITY,
+  frost: FLAP_FROST,
+  edge: FLAP_EDGE,
+};
+
+/** Dark is dusk (palette.ts): the smoked glass lets the lit band through and
+    turns the dark body to slate, so the key starts lower than by day. */
+export const DUSK_FLAT: FlatPalette = {
+  deep: [[0, P.DUSK_DEEP[0]], [1, P.DUSK_DEEP[1]]],
+  sun: [[0, P.DUSK_SUN[0]], [1, P.DUSK_SUN[1]]],
+  bar: P.DUSK_BAR,
+  barOpacity: P.DUSK_BAR_OPACITY,
+  frost: { ice: P.DUSK_ICE_FLAT, lo: 0.3, hi: 0.7, max: 0.8 },
+  edge: { color: "#b9cddd", width: 5, opacity: 0.55 },
+};
+
 export type FlatOpts = {
+  pal?: FlatPalette;
   /** id prefix, so several marks can share one page */
   id?: string;
   bars?: boolean;
@@ -54,29 +86,30 @@ export type FlatOpts = {
   drawBars?: (layer: "sharp" | "blur") => string;
 };
 
-export function staticBars(): string {
-  return G.BARS.map((b) => `<path d="${G.barPath(b)}" fill="${P.BAR}" opacity="${P.BAR_OPACITY}"/>`).join("");
+export function staticBars(pal: FlatPalette = LIGHT_FLAT): string {
+  return G.BARS.map((b) => `<path d="${G.barPath(b)}" fill="${pal.bar}" opacity="${pal.barOpacity}"/>`).join("");
 }
 
 /** Returns defs and body for the envelope, in canvas coordinates. */
 export function flatEnvelope(o: FlatOpts = {}): { defs: string; body: string } {
   const id = o.id ?? "p";
-  const bars = o.drawBars ?? (o.bars === false ? () => "" : () => staticBars());
+  const pal = o.pal ?? LIGHT_FLAT;
+  const bars = o.drawBars ?? (o.bars === false ? () => "" : () => staticBars(pal));
   const b = `${id}b`,
     h = `${id}h`,
     fc = `${id}fc`,
     fb = `${id}fb`;
   const defs =
-    linear(b, P.DEEP, 0, G.TOP, 0, G.BOT) +
-    linear(h, P.SUN, 0, G.BELL_TOP, 0, G.BOT) +
+    linear(b, pal.deep, 0, G.TOP, 0, G.BOT) +
+    linear(h, pal.sun, 0, G.BELL_TOP, 0, G.BOT) +
     `<clipPath id="${fc}"><path d="${G.FLAP_PATH}"/></clipPath>` +
     // The filter region is generous so the blur never clips square.
     `<filter id="${fb}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">` +
     // Key first, then blur: blurring the keyed content lets the warm fade
     // straight into ice instead of through a ring of half-keyed blue.
-    `<feColorMatrix in="SourceGraphic" type="matrix" values="${frostMatrix()}"/>` +
+    `<feColorMatrix in="SourceGraphic" type="matrix" values="${frostMatrix(pal.frost)}"/>` +
     `<feGaussianBlur stdDeviation="${FLAP_BLUR}" result="keyed"/>` +
-    `<feFlood flood-color="${FLAP_FROST.ice}" result="ice"/>` +
+    `<feFlood flood-color="${pal.frost.ice}" result="ice"/>` +
     `<feComposite in="keyed" in2="ice" operator="over"/>` +
     `</filter>`;
   // Under the flap, the body is extended past the flap's edge so the blur has
@@ -93,8 +126,8 @@ export function flatEnvelope(o: FlatOpts = {}): { defs: string; body: string } {
     `<g filter="url(#${fb})">${under}<use href="#${id}band"/>${bars("blur")}</g>` +
     // Drawn at double width inside the clip, so the outline sits wholly on
     // the flap and never widens the envelope.
-    `<path d="${G.FLAP_PATH}" fill="none" stroke="${FLAP_EDGE.color}" stroke-width="${FLAP_EDGE.width * 2}" ` +
-    `stroke-opacity="${FLAP_EDGE.opacity}"/>` +
+    `<path d="${G.FLAP_PATH}" fill="none" stroke="${pal.edge.color}" stroke-width="${pal.edge.width * 2}" ` +
+    `stroke-opacity="${pal.edge.opacity}"/>` +
     `</g>`;
   return { defs, body };
 }

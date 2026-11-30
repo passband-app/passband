@@ -81,3 +81,20 @@ export function linePath(): string {
   });
   return toPath(union(outline, flapLine, flanks, diff(union(...teeth), flapZone)));
 }
+
+/** The line mark in two parts, so the bars can take their own colour. */
+export function lineParts(): { frame: string; teeth: string } {
+  const fe = flapEdge();
+  const flapZone = union(flapRing(), band(fe, 3 * g));
+  const teeth = G.BARS.map((b) => {
+    const cx = centre(b);
+    const top = Math.max(b.top, Math.max(G.bellY(cx - g / 2), G.bellY(cx + g / 2)) + 1.5 * g);
+    return rrectRing(cx - g / 2, top, cx + g / 2, G.BOT - g, g / 2, 0);
+  });
+  const frame = union(
+    diff(body(), inner()),
+    inter(band(fe, g), body()),
+    diff(inter(band(G.BELL, g), inner()), flapZone),
+  );
+  return { frame: toPath(frame), teeth: toPath(diff(union(...teeth), flapZone)) };
+}

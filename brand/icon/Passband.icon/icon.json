@@ -13,7 +13,7 @@
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.80,0.91,0.97,1.0"
+                "solid": "srgb:0.49,0.604,0.698,1.0"
               }
             }
           ]
@@ -27,15 +27,90 @@
         "enabled": true,
         "value": 0.92
       },
+      "translucency-specializations": [
+        {
+          "appearance": "dark",
+          "value": {
+            "enabled": true,
+            "value": 0.85
+          }
+        }
+      ],
       "blur-material": 0.8,
       "specular": true
     },
     {
       "layers": [
         {
-          "image-name": "envelope.svg",
-          "name": "envelope",
-          "glass": false
+          "image-name": "bars.svg",
+          "name": "bars",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1,0.847,0.714,1.0"
+              }
+            }
+          ],
+          "opacity-specializations": [
+            {
+              "appearance": "dark",
+              "value": 0.45
+            }
+          ]
+        },
+        {
+          "image-name": "band.svg",
+          "name": "band",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:1,0.639,0.369,1.0",
+                  "srgb:0.937,0.373,0.549,1.0"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "image-name": "body.svg",
+          "name": "body",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.122,0.365,0.525,1.0",
+                  "srgb:0.043,0.165,0.267,1.0"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            }
+          ]
         }
       ],
       "shadow": {

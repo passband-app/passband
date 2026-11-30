@@ -288,6 +288,7 @@ fn routes(state: ControlState) -> Router {
         .route("/admin/users", get(admin::users))
         .route("/admin/users/{id}", get(admin::person))
         .route("/admin/invite", post(admin::invite))
+        .route("/admin/link", post(admin::link))
         .route("/admin/approve", post(admin::approve))
         .route("/admin/send", post(admin::send))
         .route("/admin/delete", post(admin::delete))

@@ -246,7 +246,7 @@ fn is_recipient(to: &str) -> bool {
 ///
 /// Percent encoded even though a code is only ever Crockford base32 and dashes:
 /// "only ever, today" is the assumption that breaks quietly later.
-fn invite_link(code: &str, signup_url: &str) -> String {
+pub(crate) fn invite_link(code: &str, signup_url: &str) -> String {
     format!(
         "{}/?invite={}",
         signup_url.trim_end_matches('/'),

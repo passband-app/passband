@@ -1,6 +1,6 @@
 //! Durable model work. Ingest never waits for these decisions.
 use super::*;
-use crate::metrics::AgentVerdict;
+use crate::metrics::{AgentVerdict, CheapOutcome};
 use crate::store::agent_triage::{
     AgentCommitOutcome, AgentContext, AgentJob, AgentSourceSnapshot, AgentTriageStore,
 };
@@ -474,6 +474,38 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
         .then_some(&self.batcher)
     }
 
+    /// The model id to try first for a batched job the sender falloff
+    /// admits, spelled for the endpoint; `None` for every other job. A
+    /// history the store cannot give is not a quiet one.
+    fn cheap_model_for(
+        &self,
+        job: &AgentJob,
+        context: &crate::store::agent_triage::AgentContext,
+        llm: &ResolvedLlm,
+    ) -> Option<String> {
+        let agent = &self.config.triage.agent;
+        let cheap = agent.cheap_model.as_deref()?;
+        if self.cheap_model_rejected.load(Ordering::Relaxed) || !context.message.is_bulk {
+            return None;
+        }
+        let facts = crate::triage::falloff::Facts {
+            bulk: context.message.is_bulk,
+            known_contact: context.sender_is_contact,
+            replied_in_thread: context.thread.iter().any(|m| m.is_sent || m.labelled_sent),
+            history: self
+                .store
+                .sender_history(self.account_id, job.message_id)
+                .ok()?,
+        };
+        if !crate::triage::falloff::falls_off(&facts, agent.cheap_streak) {
+            return None;
+        }
+        let qualified = crate::triage::llm::is_gateway_url(&llm.url)
+            .then(|| crate::triage::llm::qualify_gateway_model(cheap))
+            .flatten();
+        Some(qualified.unwrap_or_else(|| cheap.to_owned()))
+    }
+
     /// One round of the batch lane: claim up to `agent.batch_jobs` background
     /// investigations and run them together, every model turn through the
     /// batch API, so their first turns go out as one batch. True when it
@@ -622,13 +654,18 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
         batch: Option<&Arc<crate::triage::batch::Batcher>>,
     ) {
         // A batched run's usage is billed at half price, so it books under a
-        // ledger category of its own (`STAGE2_BATCH_USAGE_CATEGORY`).
-        let bill = |usage: crate::triage::llm::Usage| {
+        // ledger category of its own (`STAGE2_BATCH_USAGE_CATEGORY`), and the
+        // cheaper model's under another (`STAGE2_CHEAP_USAGE_CATEGORY`).
+        let bill = |usage: crate::triage::llm::Usage, cheap: bool| {
             let _ = match batch {
                 Some(_) => self.store.extract_bump_usage(
                     self.account_id,
                     day,
-                    crate::metrics::STAGE2_BATCH_USAGE_CATEGORY,
+                    if cheap {
+                        crate::metrics::STAGE2_CHEAP_USAGE_CATEGORY
+                    } else {
+                        crate::metrics::STAGE2_BATCH_USAGE_CATEGORY
+                    },
                     usage.into(),
                 ),
                 None => self
@@ -804,7 +841,76 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
         let served_memory = input.memory.clone();
         let scrub = (!served_memory.is_empty()).then(|| super::understanding::scrubbed(&input));
         let initial_sources = reader.sources.lock().expect("evidence sources").clone();
-        let mut outcome = run_agent(connection(), &config, input, &reader).await;
+        // THE SENDER FALLOFF (`triage::falloff`), batched jobs only. A quiet
+        // answer from the cheaper model is this run's answer; anything else
+        // is billed and discarded, and the usual model decides from the same
+        // input and a fresh evidence reader.
+        let mut ran_model = config.agent.model.clone();
+        let mut discarded_usage = Vec::new();
+        let mut cheap_run = None;
+        if batch.is_some()
+            && let Some(cheap) = self.cheap_model_for(job, &context, llm)
+        {
+            let mut cheap_config = config.clone();
+            cheap_config.agent.model = Some(cheap.clone());
+            // The review step would put the usual model's price on this run.
+            cheap_config.agent.review_model = None;
+            match run_agent(connection(), &cheap_config, input.clone(), &reader).await {
+                Ok(run)
+                    if !crate::triage::falloff::surfaces(
+                        &run.decision,
+                        self.config.notify.min_importance,
+                    ) =>
+                {
+                    self.metrics.record_cheap_triage(CheapOutcome::Kept);
+                    ran_model = Some(cheap);
+                    cheap_run = Some(Ok(run));
+                }
+                Ok(run) => {
+                    self.metrics.record_cheap_triage(CheapOutcome::Surfaced);
+                    discarded_usage = run.usage;
+                }
+                // The batch failed, or the provider is out: neither is about
+                // the model, so the job takes the ordinary failure path.
+                Err(error)
+                    if error.kind.starts_with("batch_")
+                        || (is_provider_outage(&error.kind)
+                            && !crate::triage::llm::is_config_failure(&error.kind)) =>
+                {
+                    self.metrics.record_cheap_triage(CheapOutcome::Failed);
+                    cheap_run = Some(Err(error));
+                }
+                Err(error) => {
+                    self.metrics.record_cheap_triage(CheapOutcome::Failed);
+                    // A rejected model is the falloff's problem, never the
+                    // account's: no cooldown, just no more cheap runs.
+                    if crate::triage::llm::is_config_failure(&error.kind)
+                        && !self.cheap_model_rejected.swap(true, Ordering::Relaxed)
+                    {
+                        eprintln!(
+                            "squelch: the cheaper triage model was rejected ({}); \
+                             using the usual model until restart",
+                            error.kind
+                        );
+                    }
+                    discarded_usage = error.usage;
+                }
+            }
+            if cheap_run.is_none() {
+                for usage in &discarded_usage {
+                    bill(*usage, true);
+                }
+                *reader.sources.lock().expect("evidence sources") = initial_sources.clone();
+            }
+        }
+        let on_cheap = cheap_run.is_some();
+        let mut outcome = match cheap_run {
+            Some(outcome) => outcome,
+            None => run_agent(connection(), &config, input, &reader).await,
+        };
+        // Whether `outcome`'s usage is the cheaper model's; a scrub re-run
+        // below is the usual model's.
+        let mut bill_cheap = on_cheap;
         let mut memory_scrubbed = false;
         let mut scrubbed_usage = Vec::new();
         if let Some(scrub) = scrub
@@ -824,8 +930,10 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
             );
             scrubbed_usage = run.usage.clone();
             for usage in &scrubbed_usage {
-                bill(*usage);
+                bill(*usage, bill_cheap);
             }
+            bill_cheap = false;
+            ran_model = config.agent.model.clone();
             *reader.sources.lock().expect("evidence sources") = initial_sources;
             // The flag is off for the re-run: its tool reads too.
             reader.withhold_relationship();
@@ -850,7 +958,8 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
                     "memory_scrubbed": memory_scrubbed,
                     "scrubbed_usage": scrubbed_usage,
                     "schema_version": 1,
-                    "model": config.agent.model.as_deref().unwrap_or(&base_model),
+                    "model": ran_model.as_deref().unwrap_or(&base_model),
+                    "discarded_cheap_usage": discarded_usage,
                     "review_model": config.agent.review_model,
                     "effort": effort,
                     "config": config,
@@ -860,7 +969,7 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
                     "usage": run.usage,
                 });
                 for usage in run.usage {
-                    bill(usage);
+                    bill(usage, bill_cheap);
                 }
                 // Is each event one the user already has? One small call,
                 // only when the store has a candidate; a failure leaves the
@@ -916,7 +1025,7 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
                     // rate, and leave none for the handler to book again.
                     let mut error = error;
                     for usage in std::mem::take(&mut error.usage) {
-                        bill(usage);
+                        bill(usage, bill_cheap);
                     }
                     self.handle_agent_failure(job, error, day, &limits, false, start)
                 } else {

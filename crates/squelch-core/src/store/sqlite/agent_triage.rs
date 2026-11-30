@@ -2188,6 +2188,33 @@ impl AgentTriageStore for SqliteStore {
     fn load_agent_context(&self, job: &AgentJob) -> Result<AgentContext> {
         context(&*self.lock()?, job.account_id, job.message_id)
     }
+    fn sender_history(
+        &self,
+        account: AccountId,
+        message: i64,
+    ) -> Result<crate::triage::falloff::SenderHistory> {
+        let conn = self.lock()?;
+        // `falloff::loud` in SQL. The CASE is lazy, so a malformed row is
+        // loud rather than an error.
+        let (decided, ever_loud) = conn
+            .prepare_cached(
+                "SELECT COUNT(*),COALESCE(MAX(CASE WHEN json_valid(d.decision_json) THEN
+                        COALESCE(json_extract(d.decision_json,'$.attention.show_in_fye'),0)=1
+                        OR COALESCE(json_extract(d.decision_json,'$.external_access.restricted'),0)=1
+                        OR COALESCE(json_array_length(d.decision_json,'$.auth.kinds'),0)>0
+                        ELSE 1 END),0)
+                 FROM messages target
+                 JOIN messages m ON m.account_id=target.account_id
+                  AND m.from_addr=target.from_addr COLLATE NOCASE
+                  AND m.id!=target.id AND m.is_sent=0 AND m.is_spam=0
+                 JOIN agent_message_decisions d ON d.account_id=m.account_id AND d.message_id=m.id
+                 WHERE target.account_id=?1 AND target.id=?2",
+            )?
+            .query_row(params![account, message], |r| {
+                Ok((r.get::<_, u32>(0)?, r.get::<_, bool>(1)?))
+            })?;
+        Ok(crate::triage::falloff::SenderHistory { decided, ever_loud })
+    }
     fn load_agent_access_message(&self, job: &AgentJob) -> Result<AgentMessage> {
         let conn = self.lock()?;
         if job.kind != "access" || !leased(&conn, job)? {
@@ -7278,6 +7305,69 @@ mod tests {
                 .unwrap()
                 .map(|job| job.message_id),
             Some(1)
+        );
+    }
+
+    /// The SQL and [`crate::triage::falloff::loud`] must agree on every field
+    /// that makes a decision loud, over real serialized decisions.
+    #[test]
+    fn sender_history_agrees_with_loud_and_reads_one_address() {
+        use crate::triage::falloff::{SenderHistory, loud};
+        let store = fixture();
+        let seed = |id: i64, from: &str, json: &str| {
+            let conn = store.lock().unwrap();
+            conn.execute(
+                "INSERT INTO messages(id,account_id,gmail_msg_id,thread_id,from_addr,subject,received_at,snippet,body)
+                 VALUES(?1,1,'h'||?1,'h'||?1,?2,'s','2026-01-01','s','b')",
+                params![id, from],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO agent_message_decisions(account_id,message_id,revision,decision_json,decided_at)
+                 VALUES(1,?1,1,?2,'2026-01-01')",
+                params![id, json],
+            )
+            .unwrap();
+        };
+        let quiet = MessageDecision::default();
+        let mut fye = quiet.clone();
+        fye.attention.show_in_fye = true;
+        let mut sealed = quiet.clone();
+        sealed.external_access.restricted = true;
+        let mut auth = quiet.clone();
+        auth.auth.kinds = vec![crate::triage::decision::AuthKind::Otp];
+        let mut push = quiet.clone();
+        push.notification.importance = 100;
+        for (index, decision) in [&quiet, &fye, &sealed, &auth, &push]
+            .into_iter()
+            .enumerate()
+        {
+            let from = format!("case{index}@shop.example");
+            let id = 9_000 + index as i64 * 10;
+            seed(id, &from, &serde_json::to_string(decision).unwrap());
+            // The target, its own (loud) decision left out; case-folded.
+            seed(
+                id + 1,
+                &from.to_uppercase(),
+                &serde_json::to_string(&fye).unwrap(),
+            );
+            assert_eq!(
+                store.sender_history(1, id + 1).unwrap(),
+                SenderHistory {
+                    decided: 1,
+                    ever_loud: loud(decision)
+                },
+                "case {index}"
+            );
+        }
+        seed(9_100, "bad@shop.example", "not json");
+        seed(9_101, "bad@shop.example", "{}");
+        assert!(store.sender_history(1, 9_101).unwrap().ever_loud);
+        // Same domain, another address: no history.
+        seed(9_110, "receipts@shop.example", "{}");
+        assert_eq!(
+            store.sender_history(1, 9_110).unwrap(),
+            SenderHistory::default()
         );
     }
 

@@ -652,6 +652,9 @@ pub struct SyncEngine<S: Store, C: CredentialStore + ?Sized> {
     /// The batch API behind background investigations (`triage::batch`),
     /// used only while [`Self::background_batcher`] says so.
     batcher: Arc<crate::triage::batch::Batcher>,
+    /// Set when the provider rejected `agent.cheap_model` (a key whose
+    /// allow-list lacks it): the sender falloff is off until a restart.
+    cheap_model_rejected: AtomicBool,
     /// Embedder OVERRIDE; usually `None`, with [`SyncEngine::embedder`] falling
     /// back to the store's. Resolving per tick is what lets a LATE-attached
     /// embedder be picked up without a restart.
@@ -1016,6 +1019,7 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
             gmail_quota_retry_cap: GMAIL_QUOTA_RETRY_CAP,
             stage2_llm,
             batcher,
+            cheap_model_rejected: AtomicBool::new(false),
             embedder: None,
             embedder_gate: None,
             refresh: Arc::new(tokio::sync::Notify::new()),
@@ -14369,6 +14373,177 @@ Q0/00yfa39rgtJLa0DnOoA==
             "{full} vs {half}"
         );
         server.abort();
+    }
+
+    /// THE SENDER FALLOFF, END TO END (`triage::falloff`): a batched bulk
+    /// message from a long-quiet sender asks the cheaper model first. Its
+    /// quiet answer is kept; a loud one, or a rejected model, is replaced by
+    /// the usual model's, and a rejection never stands the account off.
+    #[tokio::test]
+    async fn a_quiet_sender_gets_the_cheaper_model_and_a_loud_answer_does_not_stand() {
+        use crate::store::agent_triage::AgentTriageStore;
+        use crate::triage::decision::*;
+        for case in ["kept", "surfaced", "rejected", "short_history", "not_bulk"] {
+            let (store, account) = store_at_cursor(Some(100));
+            let ingest = |name: &str| {
+                let unsubscribe = if case == "not_bulk" {
+                    ""
+                } else {
+                    "List-Unsubscribe: <https://shop.example/u>\r\n"
+                };
+                let raw = fixture(
+                    account,
+                    name,
+                    &format!(
+                        "From: news@shop.example\r\n{unsubscribe}Subject: Sale\r\n\r\nA sale."
+                    ),
+                    false,
+                );
+                let parsed =
+                    ingest_with_rules(&raw, &Stage1Config::default(), Utc::now(), &[], |_| false);
+                store.ingest_message(&parsed).unwrap()
+            };
+            let past = if case == "short_history" { 2 } else { 3 };
+            for index in 0..past {
+                let id = ingest(&format!("past-{index}"));
+                store.execute_batch_for_test(&format!(
+                    "INSERT INTO agent_message_decisions(account_id,message_id,revision,decision_json,decided_at)
+                     VALUES({account},{id},1,'{}','2026-01-01')",
+                    serde_json::to_string(&MessageDecision::default()).unwrap()
+                ));
+            }
+            let id = ingest("target");
+            store.execute_batch_for_test("UPDATE agent_triage_jobs SET state='completed'");
+            store
+                .enqueue_agent_triage(account, id, "migration", false)
+                .unwrap();
+
+            let evidence = vec![EvidenceRef {
+                message_id: id,
+                location: "body".into(),
+            }];
+            let answer = move |summary: &str, importance: u8| {
+                let mut decision = MessageDecision {
+                    kinds: vec![EmailKind::Promotional],
+                    summary: summary.into(),
+                    reason: "Promotion".into(),
+                    external_access: AccessAssessment {
+                        restricted: false,
+                        reason: "No access credentials".into(),
+                        evidence: evidence.clone(),
+                    },
+                    attention: ThreadAttentionDecision {
+                        relevant_message_ids: vec![id],
+                        evidence: evidence.clone(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                decision.notification.importance = importance;
+                json!({"type": "succeeded", "message": {
+                    "stop_reason": "tool_use",
+                    "content": [{"type": "tool_use", "name": "submit_triage_step",
+                        "input": {"result": {"step": "finish", "decision": decision}}}],
+                    "usage": {"input_tokens": 1000, "output_tokens": 100}}})
+            };
+            // One batch per call here: the fake keeps each one's only request.
+            let sent = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+            let (seen, stored) = (sent.clone(), sent.clone());
+            let app = Router::new()
+                .route(
+                    "/v1/messages/batches",
+                    axum::routing::post(move |Json(body): Json<Value>| {
+                        let mut sent = seen.lock().unwrap();
+                        sent.push(body["requests"][0].clone());
+                        let id = format!("{}", sent.len() - 1);
+                        async move { Json(json!({"id": id, "processing_status": "ended"})) }
+                    }),
+                )
+                .route(
+                    "/v1/messages/batches/{id}/results",
+                    axum::routing::get(
+                        move |axum::extract::Path(index): axum::extract::Path<usize>| {
+                            let request = stored.lock().unwrap()[index].clone();
+                            let cheap = request["params"]["model"] == "claude-sonnet-5-5";
+                            let result = match (cheap, case) {
+                                (true, "surfaced") => answer("cheap", 100),
+                                (true, "rejected") => json!({"type": "errored",
+                                    "error": {"type": "error", "error": {"type": "permission_error"}}}),
+                                (true, _) => answer("cheap", 0),
+                                (false, _) => answer("usual", 0),
+                            };
+                            let line =
+                                json!({"custom_id": request["custom_id"], "result": result});
+                            async move { line.to_string() }
+                        },
+                    ),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let mut engine = engine(store.clone(), account, "http://127.0.0.1:1");
+            engine.stage2_llm = Some(ResolvedLlm {
+                url,
+                api_key: "test".into(),
+                provider: Stage2Provider::Anthropic,
+            });
+            engine.batcher = crate::triage::batch::Batcher::new(
+                reqwest::Client::new(),
+                crate::triage::batch::Pacing {
+                    quiet: Duration::from_millis(10),
+                    poll: Duration::from_millis(10),
+                    max_wait: Duration::from_secs(30),
+                },
+            );
+            assert!(engine.agent_batch_pass().await, "{case}");
+
+            let models: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| r["params"]["model"].as_str().unwrap().to_owned())
+                .collect();
+            let usual = Config::default().stage2.model;
+            let cheap = "claude-sonnet-5-5".to_owned();
+            let (asked, summary, cheap_calls, usual_calls) = match case {
+                "kept" => (vec![cheap], "cheap", 1, 0),
+                "surfaced" => (vec![cheap, usual], "usual", 1, 1),
+                // A rejected request reports no usage to book.
+                "rejected" => (vec![cheap, usual], "usual", 0, 1),
+                _ => (vec![usual], "usual", 0, 1),
+            };
+            assert_eq!(models, asked, "{case}");
+            assert_eq!(
+                store.external_agent_decision(account, id).unwrap().summary,
+                summary,
+                "{case}"
+            );
+            let day = Utc::now().format("%Y-%m-%d").to_string();
+            let calls = |category: &str| {
+                store
+                    .category_usage_since(account, &day, category)
+                    .unwrap()
+                    .calls
+            };
+            assert_eq!(
+                (
+                    calls(crate::metrics::STAGE2_CHEAP_USAGE_CATEGORY),
+                    calls(crate::metrics::STAGE2_BATCH_USAGE_CATEGORY)
+                ),
+                (cheap_calls, usual_calls),
+                "{case}"
+            );
+            assert_eq!(
+                engine.cheap_model_rejected.load(Ordering::Relaxed),
+                case == "rejected"
+            );
+            assert_eq!(
+                engine.agent_retry_after.load(Ordering::Relaxed),
+                0,
+                "{case}: no account stand-off"
+            );
+            server.abort();
+        }
     }
 
     #[tokio::test]

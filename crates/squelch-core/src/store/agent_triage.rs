@@ -355,6 +355,15 @@ pub trait AgentTriageStore: Send + Sync {
         kinds: &[&str],
     ) -> Result<Vec<(String, DateTime<Utc>)>>;
     fn load_agent_context(&self, job: &AgentJob) -> Result<AgentContext>;
+    /// The stored decisions on other inbound mail from `message`'s sender
+    /// address, for the sender falloff (`triage::falloff`): how many, and
+    /// whether any was loud (FYE, sealed or auth, [`crate::triage::falloff::loud`]).
+    /// A decision that does not parse counts as loud.
+    fn sender_history(
+        &self,
+        account: AccountId,
+        message: i64,
+    ) -> Result<crate::triage::falloff::SenderHistory>;
     fn load_agent_access_message(&self, job: &AgentJob) -> Result<AgentMessage>;
     fn commit_agent_access(
         &self,

@@ -160,8 +160,9 @@ pub const MAX_LLM_BUDGET_USD: f64 = 1_000.0;
 /// call. `claude-opus-5` stays for the daemons still on it mid-roll and for
 /// the blackbox canary until its model moves. Drop the bare half once the
 /// whole fleet is past the roll.
-pub const DEFAULT_LLM_MODELS: &str = "claude-haiku-4-5,claude-sonnet-5,claude-opus-5,claude-opus-5-5,\
-     anthropic/claude-haiku-4-5,anthropic/claude-sonnet-5,anthropic/claude-opus-5,anthropic/claude-opus-5-5";
+pub const DEFAULT_LLM_MODELS: &str = "claude-haiku-4-5,claude-sonnet-5,claude-sonnet-5-5,claude-opus-5,claude-opus-5-5,\
+     anthropic/claude-haiku-4-5,anthropic/claude-sonnet-5,anthropic/claude-sonnet-5-5,\
+     anthropic/claude-opus-5,anthropic/claude-opus-5-5";
 
 /// The monthly spend a tenant's ASSISTANT key is minted with when
 /// `SQUELCH_CONTROL_ASSISTANT_BUDGET_USD` says nothing. Higher than triage's:

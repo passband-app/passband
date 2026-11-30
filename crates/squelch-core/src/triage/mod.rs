@@ -19,6 +19,7 @@ pub mod ebay;
 pub mod event_identity;
 pub mod events;
 pub mod extract;
+pub mod falloff;
 pub mod fye_headline;
 pub mod ghost;
 pub mod llm;

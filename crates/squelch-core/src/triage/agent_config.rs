@@ -121,6 +121,15 @@ pub struct AgentConfig {
     /// The longest a batch may take before it is cancelled and its jobs are
     /// retried. The batch lane's leases are sized from it.
     pub batch_wait_secs: u64,
+    /// The cheaper model for batched bulk mail from a sender whose every
+    /// decision so far was quiet (`triage::falloff`). An answer of its that
+    /// would surface the mail is thrown away and the usual model decides.
+    /// None turns it off. The ledger prices it at
+    /// [`crate::metrics::CHEAP_MODEL_PRICE_FACTOR`]: move them together.
+    pub cheap_model: Option<String>,
+    /// Quiet decisions a sender needs, with none ever loud, before its bulk
+    /// mail goes to `cheap_model`.
+    pub cheap_streak: u32,
 }
 impl Default for AgentConfig {
     fn default() -> Self {
@@ -142,6 +151,8 @@ impl Default for AgentConfig {
             batch_background: true,
             batch_jobs: 50,
             batch_wait_secs: 3600,
+            cheap_model: Some("claude-sonnet-5-5".into()),
+            cheap_streak: 3,
         }
     }
 }

@@ -282,6 +282,17 @@ impl NotifyDecision {
     ];
 }
 
+/// How a background job the sender falloff sent to the cheaper model came out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheapOutcome {
+    /// The cheaper model's quiet answer was kept.
+    Kept,
+    /// It would have surfaced the mail, so the usual model decided.
+    Surfaced,
+    /// It failed, so the usual model decided.
+    Failed,
+}
+
 /// What one row's trip through the Stage-2 escalation pass produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentVerdict {
@@ -413,6 +424,8 @@ pub struct SyncMetrics {
     /// Without it these read as generic retryables; this is the series a
     /// dashboard alerts on.
     llm_config_failures: AtomicU64,
+    /// Sender-falloff answers by outcome, [`CheapOutcome`]'s order.
+    cheap_triage: [AtomicU64; 3],
     translate_config_failures: AtomicU64,
     /// Unix seconds of the last LLM call ANY pass got a real verdict from.
     /// 0 = never, so `time() - metric` fires on a daemon whose LLM path has
@@ -849,6 +862,11 @@ impl SyncMetrics {
     /// unreadable for the rest of the process's life.
     pub fn observe_notify_fast(&self, secs: f64) {
         self.notify_fast.observe(secs);
+    }
+
+    /// One sender-falloff answer (`triage::falloff`).
+    pub fn record_cheap_triage(&self, outcome: CheapOutcome) {
+        self.cheap_triage[outcome as usize].fetch_add(1, Ordering::Relaxed);
     }
 
     /// One config-level LLM failure (see [`crate::triage::llm::is_config_failure`]):
@@ -1522,6 +1540,7 @@ pub const PROFILE_USAGE_CATEGORY: &str = "profile";
 pub fn runs_investigation_model(category: &str) -> bool {
     category == "stage2"
         || category == STAGE2_BATCH_USAGE_CATEGORY
+        || category == STAGE2_CHEAP_USAGE_CATEGORY
         || category == PROFILE_USAGE_CATEGORY
 }
 
@@ -1531,11 +1550,23 @@ pub fn runs_investigation_model(category: &str) -> bool {
 /// between the two transports stays visible.
 pub const STAGE2_BATCH_USAGE_CATEGORY: &str = "stage2_batch";
 
-/// What a ledger category pays of its model's list price: half for the batch
-/// API, all of it for everything else. Both cost estimators apply it.
+/// The ledger category for batched investigations the sender falloff sent to
+/// `agent.cheap_model` (`triage::falloff`).
+pub const STAGE2_CHEAP_USAGE_CATEGORY: &str = "stage2_batch_cheap";
+
+/// `agent.cheap_model`'s list price over the stage-2 model's: Sonnet 5.5 is
+/// half of Opus 5.5 on input, output, cache writes and cache reads alike.
+/// Move it with either model.
+pub const CHEAP_MODEL_PRICE_FACTOR: f64 = 0.5;
+
+/// What a ledger category pays of the stage-2 model's list price: half for
+/// the batch API, that times the cheaper model's ratio for the falloff, all
+/// of it for everything else. Both cost estimators apply it.
 pub fn price_factor(category: &str) -> f64 {
     if category == STAGE2_BATCH_USAGE_CATEGORY {
         0.5
+    } else if category == STAGE2_CHEAP_USAGE_CATEGORY {
+        0.5 * CHEAP_MODEL_PRICE_FACTOR
     } else {
         1.0
     }
@@ -1814,6 +1845,24 @@ pub fn render(metrics: &SyncMetrics, db: Option<&StoreSnapshot>) -> String {
             "squelchd_triage_verdicts_total",
             &[("stage", "stage2"), ("outcome", outcome)],
             metrics.get(slot),
+        );
+    }
+
+    e.family(
+        "squelchd_triage_cheap_total",
+        MetricKind::Counter,
+        "Background jobs the sender falloff sent to the cheaper model, by outcome: kept, \
+         surfaced (its answer was discarded and the usual model decided) or failed.",
+    );
+    for (outcome, label) in [
+        (CheapOutcome::Kept, "kept"),
+        (CheapOutcome::Surfaced, "surfaced"),
+        (CheapOutcome::Failed, "failed"),
+    ] {
+        e.sample(
+            "squelchd_triage_cheap_total",
+            &[("outcome", label)],
+            metrics.get(&metrics.cheap_triage[outcome as usize]),
         );
     }
 

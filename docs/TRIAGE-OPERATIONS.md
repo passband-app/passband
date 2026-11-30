@@ -129,6 +129,10 @@ outage_retry_secs = 300
 batch_background = true
 batch_jobs = 50
 batch_wait_secs = 3600
+# The sender falloff (see "Sender falloff" below). A different streak or
+# model is an eval question first.
+cheap_model = "claude-sonnet-5-5"
+cheap_streak = 3
 
 [triage.context]
 initial_thread_messages = 8
@@ -215,6 +219,25 @@ the job's lease and the ledger line differ:
 Through a Bifrost gateway the batch rides the same virtual key, with the
 provider prefix stripped from each request's model. Only the Anthropic wire
 batches; the OpenAI wire ignores the setting.
+
+### Sender falloff
+
+A batched background message goes to `cheap_model` first when all of these
+hold: it carries `List-Unsubscribe`; its sender address has at least
+`cheap_streak` stored decisions and none was ever FYE, sealed or auth; the
+sender is not a known contact; and the owner has not written in the thread.
+Arrivals never do.
+
+An answer that is FYE, sealed, auth or at the push threshold is discarded, and
+the usual model decides from the same input. Any other failure of the cheaper
+model falls back the same way, except a failed batch or a provider outage,
+which retries the job. A rejected model (a key whose allow-list lacks it)
+turns the falloff off until restart and never stands the account off.
+
+Its usage books under `stage2_batch_cheap`, priced from the stage-2 rates by
+`metrics::CHEAP_MODEL_PRICE_FACTOR`: change that with either model.
+`squelchd_triage_cheap_total{outcome="kept|surfaced|failed"}` counts results,
+and each run's metadata names the model whose answer was kept.
 
 ### Spend and revisit limits
 

@@ -1,0 +1,8 @@
+{
+  "name": "passband-brand",
+  "private": true,
+  "devDependencies": {
+    "fontkit": "^3.0.0",
+    "polygon-clipping": "^0.15.7"
+  }
+}

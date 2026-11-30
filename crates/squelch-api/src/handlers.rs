@@ -5159,8 +5159,16 @@ pub async fn get_usage(
                 state.stage1_price_out_per_mtok,
             )
         };
-        // The batch API's half price (`stage2_batch`), on every rate the
-        // category is costed at below.
+        // The sender falloff's category keeps the stage-2 rates, scaled below,
+        // and is named for the model that ran. With the falloff since turned
+        // off, its past rows keep the stage-2 label.
+        let model = match &state.triage_config.agent.cheap_model {
+            Some(cheap) if name == squelch_core::metrics::STAGE2_CHEAP_USAGE_CATEGORY => {
+                cheap.as_str()
+            }
+            _ => model,
+        };
+        // The batched categories' share of those rates (`price_factor`).
         let factor = squelch_core::metrics::price_factor(name);
         let (price_in, price_out) = (price_in * factor, price_out * factor);
         let (out_rows, totals) = rollup(rows.clone(), price_in, price_out);

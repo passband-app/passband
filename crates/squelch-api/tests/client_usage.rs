@@ -447,3 +447,48 @@ async fn the_smart_clear_category_costs_at_its_own_model() {
     assert!((cost("notify") - (N_IN + N_OUT)).abs() < 1e-9);
     assert!((cost("extract_banking") - (S1_IN + S1_OUT)).abs() < 1e-9);
 }
+
+/// The batched categories cost their share of the stage-2 rates, and the
+/// sender falloff's is labelled with the cheaper model that ran.
+#[tokio::test]
+async fn batched_categories_are_discounted_and_the_falloff_names_its_model() {
+    let app = priced_harness(|store, acct| {
+        for category in [
+            squelch_core::metrics::STAGE2_BATCH_USAGE_CATEGORY,
+            squelch_core::metrics::STAGE2_CHEAP_USAGE_CATEGORY,
+        ] {
+            store
+                .extract_bump_usage(
+                    acct,
+                    "2026-07-09",
+                    category,
+                    UsageTokens {
+                        input: 1_000_000,
+                        output: 1_000_000,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+    })
+    .app;
+
+    let body = get_usage(app).await;
+    for (category, factor) in [("stage2_batch", 0.5), ("stage2_batch_cheap", 0.25)] {
+        let cost = body["categories"][category]["totals"]["est_cost_usd"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (cost - (S2_IN + S2_OUT) * factor).abs() < 1e-9,
+            "{category}: {cost}"
+        );
+    }
+    assert_eq!(
+        body["categories"]["stage2_batch_cheap"]["model"],
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(
+        body["categories"]["stage2_batch"]["model"],
+        body["categories"]["stage2"]["model"]
+    );
+}

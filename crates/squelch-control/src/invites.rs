@@ -1,5 +1,5 @@
-//! Invite codes: the launch gate. A code is minted at the CLI, pasted into the
-//! signup form once, and spent.
+//! Invite codes: the launch gate. A code is minted (at the CLI, from `/admin`,
+//! or by a tenant sharing one), put in the signup form once, and spent.
 //!
 //! THE SAME THREE RULES AS THE DAEMON'S PAIRING CODES (squelch-core's
 //! `store::sqlite::device_tokens`), for the same reasons:
@@ -50,6 +50,12 @@ const GROUP: usize = 4;
 /// it. Long enough to mail out and act on, short enough that a table of hashes
 /// stolen today is worth nothing by the time it is ground through.
 pub const DEFAULT_TTL_DAYS: i64 = 30;
+
+/// How long a signup LINK lives, in hours. A link is made to be texted to
+/// somebody the operator is talking to right now, and it sits in a message
+/// thread rather than an inbox, so it is meant to be used today. A day covers
+/// "I'll do it tonight" and leaves nothing lying around in an old thread.
+pub const LINK_TTL_HOURS: i64 = 24;
 
 /// A minted code, plaintext and hash together, handed to exactly one caller.
 /// No `Debug`: the plaintext must not be formattable into a log line by

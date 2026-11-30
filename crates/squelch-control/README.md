@@ -24,11 +24,12 @@ site     ── POST /waitlist ──► one users row per address (with the nam
 operator ── GET  /admin ──────► token login, then the overview: the pipeline
                                 (funnel, what needs a hand, conversion, activity)
          ── GET  /admin/users[?stage=&q=] ► users: the waitlist, everybody let
-                                in, search, and the direct-invite form
+                                in, search, the direct-invite form, and signup links
          ── GET  /admin/users/{id} ───► one person: facts, timeline, next step
          ── GET  /admin/features ─► who sees which hidden feature
          ── POST /admin/approve ──► mint an invite, email it through Resend
          ── POST /admin/invite ───► the same, for an address that never joined
+         ── POST /admin/link ─────► mint a 24-hour signup link to text, shown once
          ── POST /admin/send ─────► revoke that code, mint and mail a fresh one
 ```
 
@@ -48,7 +49,7 @@ rather than making a second one.
 pending and approved are STORED, because those two are what the one-click-one-
 invite guards swing on; everything after is read off the stamps a signup writes,
 so there is no second copy to disagree with the first. A code minted from the
-CLI names nobody, so that row appears at consumption instead, keyed on the
+CLI or as a signup link names nobody, so that row appears at consumption instead, keyed on the
 Google account that redeemed it. An invite is a bearer code, so the address it
 was mailed to and the account that signs up are two different facts and the
 board shows both when they differ.

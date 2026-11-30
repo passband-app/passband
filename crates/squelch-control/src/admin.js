@@ -174,6 +174,27 @@
     }, 220);
   });
 
+  // A FRESH SIGNUP LINK: Copy puts it on the clipboard and says so, and a tap
+  // in its field selects the whole thing. Where the clipboard is refused, the
+  // field is selected instead, which leaves one keystroke to do it by hand.
+  document.addEventListener("click", async (e) => {
+    if (!(e.target instanceof Element)) return;
+    const field = e.target.closest("input.link");
+    if (field) {
+      field.select();
+      return;
+    }
+    const button = e.target.closest("button[data-copy]");
+    if (!button) return;
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      button.textContent = "Copied";
+    } catch {
+      const box = button.closest(".link-out")?.querySelector("input.link");
+      if (box) box.select();
+    }
+  });
+
   window.addEventListener("popstate", async () => {
     const url = adminUrl(location.href);
     if (!url || !(await go(url, undefined, "none"))) location.reload();

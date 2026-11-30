@@ -253,9 +253,9 @@ body.console.app main { max-width: 70rem; width: 100%; box-sizing: border-box; m
 .app .page-head.hero h1 { font-size: clamp(2.6rem, 5.5vw, 4rem); }
 .app .lede { margin: 0.7rem 0 0; max-width: 42rem; font-size: 0.95rem; }
 .app .head-actions { display: flex; gap: 0.6rem; }
-.console :is(a, summary).button { display: inline-flex; align-items: center; gap: 0.55rem; text-decoration: none;
+.console :is(a, summary, button).button { display: inline-flex; align-items: center; gap: 0.55rem; text-decoration: none;
   cursor: pointer; user-select: none; }
-.console :is(a, summary).button .ic { color: var(--accent-ink); }
+.console :is(a, summary, button).button .ic { color: var(--accent-ink); }
 .app .crumbs { display: flex; gap: 0.55rem; margin: 0 0 1.4rem; font: 500 0.8rem/1.4 var(--mono);
   color: var(--faintest); overflow-wrap: anywhere; }
 .app .crumbs a { color: var(--faint); text-decoration: none; }
@@ -328,6 +328,15 @@ html.is-loading #results { opacity: 0.6; }
 .app .pop-body .invite { flex-direction: column; margin: 0 0 0.75rem; }
 .app .pop-body .invite label { margin: 0 0 0.1rem; }
 .app .pop-body .hint { font-size: 0.8rem; }
+
+/* SIGNUP LINK: the mint button beside Invite, and the minted link laid out
+   to be copied or texted. */
+.app .mint-link { margin: 0; }
+.console .link-out p { margin: 0 0 0.7rem; }
+.console .link-out input.link { width: 100%; box-sizing: border-box; margin: 0 0 0.7rem;
+  font: 500 0.85rem/1.4 var(--mono); color: var(--ink); }
+.console .link-out .link-actions { display: flex; gap: 0.6rem; align-items: center; }
+.console .link-out .link-actions > * { margin: 0; }
 
 /* CONVERSION: a small table of rates. */
 .console table.conv { margin: 0.4rem 0 0.4rem; }
@@ -422,6 +431,7 @@ html.is-loading #results { opacity: 0.6; }
   .console .rack { padding: 0.25rem 1rem 0.5rem; }
   .console .rack-head .hint { margin: 0; flex-basis: 100%; }
   .console .invite { flex-direction: column; }
+  .app .head-actions { flex-wrap: wrap; }
   .console :is(table, tbody, tr, td) { display: block; width: auto; }
   .console tr:first-child:not(:has(td)) { display: none; }
   .console tr:has(td) { padding: 0.8rem 0; border-bottom: 1px solid rgba(130, 186, 245, 0.06); }

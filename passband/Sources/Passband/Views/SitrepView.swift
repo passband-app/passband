@@ -153,9 +153,8 @@ struct SitrepView: View {
                 Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
             }
             .background {
-                // The sidebar's own material. The shell carries it on over the
-                // rail (`RailHead`).
-                ground(Rectangle().sidebarFill()).ignoresSafeArea(edges: .top)
+                // The shell carries it on over the rail (`RailHead`).
+                ground(HeadGround(shape: Rectangle())).ignoresSafeArea(edges: .top)
             }
             HStack(spacing: 0) {
                 ScrollView(.vertical) {
@@ -521,6 +520,7 @@ struct SitrepView: View {
             symbol: "eye", title: "For your eyes", count: store.sitrep.standing.count,
             // What the zone is, in the Reading zone's register.
             subtitle: "waiting on a reply or a decision from you",
+            countInBand: true,
             trailing: store.sitrep.standing.isEmpty
                 ? nil
                 : AnyView(

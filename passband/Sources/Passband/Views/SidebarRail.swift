@@ -49,7 +49,10 @@ struct SidebarRail: View {
     private static let travel: Animation = .smooth(duration: 0.32)
     /// Tint the pane carries at rest, and the extra it picks up mid-travel.
     private static let restTint: Double = 0.26
-    private static let travelTint: Double = 0.16
+    private var travelTint: Double { colorScheme == .dark ? 0.26 : 0.16 }
+    /// The flat tint under that, at rest. Only at night: on smoked steel the
+    /// glass alone is a tile nobody can find.
+    private var restFill: Double { colorScheme == .dark ? 0.14 : 0 }
 
     var body: some View {
         railStack
@@ -94,7 +97,7 @@ struct SidebarRail: View {
                 // jump. A colour's opacity interpolates.
                 .overlay {
                     RoundedRectangle(cornerRadius: Self.selectorRadius, style: .continuous)
-                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : 0))
+                        .fill(Palette.accent.opacity(traveling ? travelTint : restFill))
                 }
                 // NOT `.interactive()`: that material takes the hits it tracks,
                 // and this pane sits over whichever button is active, so an
@@ -361,8 +364,7 @@ struct SidebarSurface: View {
 /// rail's own material is unchanged.
 struct RailHead: View {
     var body: some View {
-        RailSurround(radius: SidebarRail.shoulderRadius)
-            .sidebarFill(eoFill: true)
+        HeadGround(shape: RailSurround(radius: SidebarRail.shoulderRadius), eoFill: true)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
     }

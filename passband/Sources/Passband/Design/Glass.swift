@@ -144,12 +144,24 @@ enum SelectionTone {
 }
 
 extension Shape {
-    /// What the window's blue chrome is made of: the rail, the records sidebar
-    /// and the sitrep's head. One definition, so they stay one colour.
+    /// What the window's sidebars are made of, and in light the sitrep's head
+    /// (`HeadGround`). One definition, so they stay one colour.
     func sidebarFill(eoFill: Bool = false) -> some View {
         let style = FillStyle(eoFill: eoFill)
         return fill(.thinMaterial, style: style)
-            .overlay(fill(Palette.glassTint.opacity(0.5), style: style))
+            .overlay(fill(Palette.sidebar, style: style))
+    }
+}
+
+/// What the sitrep's head is drawn on: the sidebars' material in light, and in
+/// dark nothing, so it is one charcoal with the page under it.
+struct HeadGround<S: Shape>: View {
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+    var eoFill = false
+
+    var body: some View {
+        if scheme == .light { shape.sidebarFill(eoFill: eoFill) } else { Color.clear }
     }
 }
 
@@ -181,6 +193,8 @@ struct ZoneCard<Content: View>: View {
     var subtitle: String?
     /// A semantic tint; nil uses the standard passband wash.
     var tint: Color?
+    /// The count pill in the passband's peach at night: For your eyes only.
+    var countInBand = false
     var trailing: AnyView?
     @ViewBuilder var content: Content
 
@@ -190,6 +204,7 @@ struct ZoneCard<Content: View>: View {
         count: Int? = nil,
         subtitle: String? = nil,
         tint: Color? = nil,
+        countInBand: Bool = false,
         trailing: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -198,6 +213,7 @@ struct ZoneCard<Content: View>: View {
         self.count = count
         self.subtitle = subtitle
         self.tint = tint
+        self.countInBand = countInBand
         self.trailing = trailing
         self.content = content()
     }
@@ -235,10 +251,11 @@ struct ZoneCard<Content: View>: View {
                     if let count, count > 0 {
                         Text("\(count)")
                             .font(Typo.num(11, weight: .semibold))
-                            .foregroundStyle(Palette.inkFaint)
+                            .foregroundStyle(countInBand ? Palette.bandInk : Palette.inkFaint)
                             .padding(.horizontal, Space.s6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Palette.hairline))
+                            .background(
+                                Capsule().fill(countInBand ? Palette.bandSoft : Palette.hairline))
                     }
                     #if os(macOS)
                         subtitleText
@@ -737,24 +754,32 @@ struct PaletteShell<Field: View, Rows: View>: View {
         /// far below these the backdrop bleeds through until light mode reads as a
         /// muddy dark one over a dark wallpaper, which is the case they are tuned
         /// against. The canvas carries the theme, so it stays denser than the wash.
-        static let canvasTop: Double = 0.54
-        static let canvasBottom: Double = 0.6
+        ///
+        /// DARK IS NEARLY OPAQUE: its page is the backdrop itself, with no
+        /// ground over it, and one-line rows need one that holds still.
+        static let canvasTop: (light: Double, dark: Double) = (0.54, 0.95)
+        static let canvasBottom: (light: Double, dark: Double) = (0.6, 0.92)
         static let brandWash: Double = 0.44
 
         var body: some View {
             ZStack {
                 VisualEffectBackdrop()
-                // The canvas is blue, not neutral: light mode a pale sky deepening
-                // toward the bottom, dark mode a blue-black rather than a true
-                // black, so the accent still has somewhere to sit.
+                // Light mode is a pale sky deepening toward the bottom. Dark mode
+                // is a neutral charcoal: the blue lives in the accent, so it has
+                // somewhere to sit.
                 LinearGradient(
                     colors: [
-                        Color(light: 0xE6EFFC, dark: 0x0C1420).opacity(Self.canvasTop),
-                        Color(light: 0xD5E5F8, dark: 0x080E19).opacity(Self.canvasBottom),
+                        Color(
+                            light: Color(hex: 0xE6EFFC).opacity(Self.canvasTop.light),
+                            dark: Color(hex: 0x1D1E1F).opacity(Self.canvasTop.dark)),
+                        Color(
+                            light: Color(hex: 0xD5E5F8).opacity(Self.canvasBottom.light),
+                            dark: Color(hex: 0x161718).opacity(Self.canvasBottom.dark)),
                     ],
                     startPoint: .top, endPoint: .bottom)
                 // The brand wash on top, so empty window area is passband's too.
-                Palette.glassTint.opacity(Self.brandWash)
+                // Not at night, where it would turn the charcoal blue.
+                Color(light: Palette.glassTint.opacity(Self.brandWash), dark: .clear)
             }
         }
     }

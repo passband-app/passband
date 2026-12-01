@@ -755,27 +755,23 @@ struct PaletteShell<Field: View, Rows: View>: View {
         /// muddy dark one over a dark wallpaper, which is the case they are tuned
         /// against. The canvas carries the theme, so it stays denser than the wash.
         ///
-        /// DARK IS A LITTLE DENSER: its page is the backdrop itself, with no
-        /// ground over it, and the material under it is a mid grey. The canvas
-        /// is darker than the charcoal it makes, to leave room for that.
-        static let canvasTop: (light: Double, dark: Double) = (0.54, 0.68)
-        static let canvasBottom: (light: Double, dark: Double) = (0.6, 0.72)
+        /// Judge them by what is on screen, over something colourful: a capture
+        /// of the window alone can leave out what is behind it.
+        static let canvasTop: Double = 0.54
+        static let canvasBottom: Double = 0.6
         static let brandWash: Double = 0.44
 
         var body: some View {
             ZStack {
                 VisualEffectBackdrop()
                 // Light mode is a pale sky deepening toward the bottom. Dark mode
-                // is a neutral charcoal: the blue lives in the accent, so it has
-                // somewhere to sit.
+                // is near black, which over the mid-grey material makes a neutral
+                // charcoal: the blue lives in the accent, so it has somewhere to
+                // sit.
                 LinearGradient(
                     colors: [
-                        Color(
-                            light: Color(hex: 0xE6EFFC).opacity(Self.canvasTop.light),
-                            dark: Color(hex: 0x090C0E).opacity(Self.canvasTop.dark)),
-                        Color(
-                            light: Color(hex: 0xD5E5F8).opacity(Self.canvasBottom.light),
-                            dark: Color(hex: 0x06090A).opacity(Self.canvasBottom.dark)),
+                        Color(light: 0xE6EFFC, dark: 0x000002).opacity(Self.canvasTop),
+                        Color(light: 0xD5E5F8, dark: 0x000002).opacity(Self.canvasBottom),
                     ],
                     startPoint: .top, endPoint: .bottom)
                 // The brand wash on top, so empty window area is passband's too.

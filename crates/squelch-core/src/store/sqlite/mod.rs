@@ -2431,7 +2431,7 @@ impl Store for SqliteStore {
         addr: &str,
         now: DateTime<Utc>,
         cache_days: i64,
-    ) -> Result<Option<crate::triage::research::SenderResearchRow>> {
+    ) -> Result<crate::triage::research::Start> {
         self.start_sender_research_row(account_id, addr, now, cache_days)
     }
 
@@ -2440,14 +2440,24 @@ impl Store for SqliteStore {
         account_id: AccountId,
         now: DateTime<Utc>,
         max_age: chrono::Duration,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(String, crate::triage::research::RunId)>> {
         self.claim_sender_research_row(account_id, now, max_age)
+    }
+
+    fn requeue_sender_research(
+        &self,
+        account_id: AccountId,
+        addr: &str,
+        run: crate::triage::research::RunId,
+    ) -> Result<()> {
+        self.requeue_sender_research_row(account_id, addr, run)
     }
 
     fn finish_sender_research(
         &self,
         account_id: AccountId,
         addr: &str,
+        run: crate::triage::research::RunId,
         status: crate::triage::research::ResearchStatus,
         result: Option<&crate::triage::research::ResearchResult>,
         failure: Option<&str>,
@@ -2457,6 +2467,7 @@ impl Store for SqliteStore {
         self.finish_sender_research_row(
             account_id,
             addr,
+            run,
             status,
             result,
             failure,

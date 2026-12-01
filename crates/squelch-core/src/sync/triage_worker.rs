@@ -823,8 +823,8 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
                         if job.arrival_eligible {
                             self.notify_wake.notify_one();
                         }
-                        // A personal cold pitch the owner might want, just
-                        // arrived: queue research on its sender
+                        // A personally written cold pitch triage is unsure
+                        // about, just arrived: queue research on its sender
                         // (docs/SENDER-RESEARCH.md). Never for a backfill or
                         // a revisit (`arrival_eligible` is false), and only
                         // with the `research` feature. Only the address

@@ -22,7 +22,7 @@ use squelch_core::store::{SqliteStore, Store as _};
 use squelch_core::sync::ingest::{RawFetched, ingest_with_rules};
 use squelch_core::triage::decision::MessageDecision;
 use squelch_core::triage::research::{
-    CheckStatus, ClaimCheck, Organization, ResearchResult, ResearchStatus, Verdict,
+    CheckStatus, ClaimCheck, Organization, ResearchResult, ResearchStatus, Start, Verdict,
 };
 use squelch_mcp::testing::wire::Session;
 use squelch_mcp::{AgentDoorAuth, agent_door_router};
@@ -97,12 +97,12 @@ fn seeded_door() -> axum::Router {
         );
     }
     // Research on the very sender the agent can see, in every field.
-    assert_eq!(
-        store
-            .start_sender_research(account, SENDER, now, 90)
-            .expect("start"),
-        None
-    );
+    let Start::Started(run) = store
+        .start_sender_research(account, SENDER, now, 90)
+        .expect("start")
+    else {
+        panic!("nothing stands against a first lookup");
+    };
     let result = ResearchResult {
         who: format!("Pat Doe, {WHO_CANARY}."),
         organization: Organization {
@@ -122,6 +122,7 @@ fn seeded_door() -> axum::Router {
         .finish_sender_research(
             account,
             SENDER,
+            run,
             ResearchStatus::Done,
             Some(&result),
             None,

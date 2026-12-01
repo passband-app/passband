@@ -134,6 +134,14 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "renotify_items", "est_secs", "INTEGER")?;
     add_column_if_missing(conn, "renotify_items", "basis", "TEXT")?;
     add_column_if_missing(conn, "renotify_items", "raw_secs", "INTEGER")?;
+    // Sender research's runs (schema.sql). A row stored before these has no
+    // run to match and has never been put back. NULL `queued_at` on an old
+    // queued row reads as its `requested_at`.
+    add_column_if_missing(conn, "sender_research", "run_id", "INTEGER")?;
+    add_column_if_missing(conn, "sender_research", "queued_at", "TEXT")?;
+    for col in ["attempts", "recovered"] {
+        add_column_if_missing(conn, "sender_research", col, "INTEGER NOT NULL DEFAULT 0")?;
+    }
     relabel_scanner_opens(conn)?;
     retire_preference_retriage(conn)?;
     rebuild_calendar_reminder_fires(conn)?;

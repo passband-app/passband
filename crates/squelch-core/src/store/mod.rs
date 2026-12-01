@@ -3200,31 +3200,43 @@ pub trait Store:
     ) -> Result<bool>;
 
     /// Mark `addr` running for an on-demand request, atomically with the
-    /// check that nothing stands against it: `Some(row)` is the row that
-    /// stood, and nothing was written.
+    /// check that nothing stands against it.
     fn start_sender_research(
         &self,
         account_id: AccountId,
         addr: &str,
         now: DateTime<Utc>,
         cache_days: i64,
-    ) -> Result<Option<crate::triage::research::SenderResearchRow>>;
+    ) -> Result<crate::triage::research::Start>;
 
-    /// Claim the oldest queued row (it becomes `running`), dropping queued
-    /// rows older than `max_age` first.
+    /// Claim one queued row (it becomes `running`): the newest of the least
+    /// attempted. First an automatic run that went stale goes back to the
+    /// queue once (a second time it is settled as failed), then queued rows
+    /// older than `max_age` are dropped. `Some((addr, run))`.
     fn claim_sender_research(
         &self,
         account_id: AccountId,
         now: DateTime<Utc>,
         max_age: chrono::Duration,
-    ) -> Result<Option<String>>;
+    ) -> Result<Option<(String, crate::triage::research::RunId)>>;
 
-    /// Settle a run.
+    /// Put a claimed row back in the queue with the age it had, if `run`
+    /// still holds it.
+    fn requeue_sender_research(
+        &self,
+        account_id: AccountId,
+        addr: &str,
+        run: crate::triage::research::RunId,
+    ) -> Result<()>;
+
+    /// Settle a run, if `run` still holds the row. A run that lost it to a
+    /// newer one writes nothing.
     #[allow(clippy::too_many_arguments)]
     fn finish_sender_research(
         &self,
         account_id: AccountId,
         addr: &str,
+        run: crate::triage::research::RunId,
         status: crate::triage::research::ResearchStatus,
         result: Option<&crate::triage::research::ResearchResult>,
         failure: Option<&str>,
@@ -3234,7 +3246,8 @@ pub trait Store:
 
     /// What the store knows about a sender that research may be told: their
     /// newest display name and the claims of the newest outreach assessment
-    /// on their mail. Never a body or a subject.
+    /// on their mail. Never a body or a subject. Beside them, for the
+    /// application alone, whether their newest mail authenticated.
     fn research_subject_fields(
         &self,
         account_id: AccountId,

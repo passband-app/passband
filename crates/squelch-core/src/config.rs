@@ -619,8 +619,8 @@ pub struct ResearchConfig {
     /// Whether research runs at all, automatic or on demand. Default `true`.
     pub enabled: bool,
     /// AUTOMATIC runs per account per UTC day: the ones triage queues for a
-    /// personal cold pitch. Counted before each call, like every cap here.
-    /// On-demand runs never count against it. Default 20.
+    /// personally written cold pitch it is unsure about. Counted before each
+    /// call, like every cap here. On-demand runs never count against it. Default 20.
     pub auto_daily_cap: u32,
     /// On-demand runs per account per UTC day: a runaway guard on the
     /// contact card's button, not a quota anyone should meet. Default 50.
@@ -631,10 +631,10 @@ pub struct ResearchConfig {
     /// The web search tool's `max_uses`. Default 5.
     pub max_searches: u32,
     /// The web search tool's `type`. Default `web_search_20250305`, the
-    /// basic tool: every model and every platform a gateway may route to
-    /// takes it, it is eligible for zero data retention, and each search is a
-    /// direct call whose results come back as top-level
-    /// `web_search_tool_result` blocks. `web_search_20260209` adds dynamic
+    /// basic tool and the most widely supported version, though not every
+    /// platform a gateway may route to supports it. It is eligible for zero
+    /// data retention, and each search is a direct call whose results come
+    /// back as top-level `web_search_tool_result` blocks. `web_search_20260209` adds dynamic
     /// filtering (searches run from a code execution container the API
     /// provisions), which older models and some platforms reject and which is
     /// not ZDR eligible; the parser still reads its results, which arrive in

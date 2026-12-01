@@ -8,7 +8,8 @@ use axum::{Json, Router, routing::post};
 use common::*;
 use serde_json::{Value, json};
 use squelch_core::config::{ResearchConfig, Stage2Provider};
-use squelch_core::triage::research::{self, ResearchClient};
+use squelch_core::store::Store;
+use squelch_core::triage::research::{self, ResearchClient, ResearchStatus, Start};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -53,7 +54,7 @@ async fn provider() -> (String, Arc<AtomicUsize>) {
 #[tokio::test]
 async fn the_card_reads_and_runs_research_once() {
     let (url, calls) = provider().await;
-    let (state, _store, _acct) = state_with(|_, _| {});
+    let (state, store, acct) = state_with(|_, _| {});
     let client = ResearchClient::new(
         reqwest::Client::new(),
         url,
@@ -73,10 +74,14 @@ async fn the_card_reads_and_runs_research_once() {
     let before = body_json(app.clone().oneshot(authed("GET", &uri)).await.unwrap()).await;
     assert_eq!(before["status"], "none");
     assert_eq!(before["available"], true);
+    assert_eq!(before["can_run"], true);
 
     let ran = body_json(app.clone().oneshot(authed("POST", &uri)).await.unwrap()).await;
     assert_eq!(ran["status"], "done", "{ran}");
+    assert_eq!(ran["can_run"], false, "the result stands");
     assert_eq!(ran["result"]["verdict"], "unverified");
+    assert_eq!(ran["result"]["address"], "not_shown");
+    assert_eq!(ran["result"]["checks"][0]["status"], "not_found");
     assert_eq!(
         ran["result"]["sources"],
         json!(["https://lumen.example/about"])
@@ -87,8 +92,81 @@ async fn the_card_reads_and_runs_research_once() {
     let again = body_json(app.clone().oneshot(authed("POST", &uri)).await.unwrap()).await;
     assert_eq!(again["status"], "done");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let read = body_json(app.oneshot(authed("GET", &uri)).await.unwrap()).await;
+    let read = body_json(app.clone().oneshot(authed("GET", &uri)).await.unwrap()).await;
     assert_eq!(read["result"], ran["result"]);
+    assert_eq!(read["can_run"], false);
+
+    // Once the window has passed, the card may look again, and it runs.
+    let old = "old@lumen.example";
+    let then = chrono::Utc::now() - chrono::Duration::days(200);
+    let Start::Started(run) = store.start_sender_research(acct, old, then, 90).unwrap() else {
+        panic!("nothing stands against a first lookup");
+    };
+    let result = serde_json::from_value(json!({
+        "who": "Found last year.",
+        "organization": {"name": null, "website": null, "what_it_does": null, "size_hint": null},
+        "checks": [],
+        "verdict": "unverified",
+        "sources": []
+    }))
+    .unwrap();
+    store
+        .finish_sender_research(
+            acct,
+            old,
+            run,
+            ResearchStatus::Done,
+            Some(&result),
+            None,
+            1,
+            then,
+        )
+        .unwrap();
+    let uri = format!("/client/person/research?addr={}", old.replace('@', "%40"));
+    let expired = body_json(app.clone().oneshot(authed("GET", &uri)).await.unwrap()).await;
+    assert_eq!(expired["status"], "done");
+    assert_eq!(expired["result"]["who"], "Found last year.");
+    assert_eq!(expired["can_run"], true);
+    let again = body_json(app.oneshot(authed("POST", &uri)).await.unwrap()).await;
+    assert_eq!(again["status"], "done");
+    assert_eq!(again["can_run"], false);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// For an hour after a refusal the button answers `paused`: nothing is sent,
+/// and nothing is left behind on the sender.
+#[tokio::test]
+async fn a_paused_lookup_says_so_and_leaves_nothing_behind() {
+    let (url, calls) = provider().await;
+    let (state, store, acct) = state_with(|_, _| {});
+    let client = ResearchClient::new(
+        reqwest::Client::new(),
+        url,
+        "test-key",
+        Stage2Provider::Anthropic,
+        "test-model",
+        &ResearchConfig::default(),
+        std::time::Duration::from_secs(30),
+    );
+    let app =
+        squelch_api::router(state.with_sender_research(Some(client), ResearchConfig::default()));
+    store
+        .set_app_setting(
+            acct,
+            research::REFUSED_AT_SETTING,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .unwrap();
+    let uri = format!(
+        "/client/person/research?addr={}",
+        SENDER.replace('@', "%40")
+    );
+    let paused = body_json(app.clone().oneshot(authed("POST", &uri)).await.unwrap()).await;
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let read = body_json(app.oneshot(authed("GET", &uri)).await.unwrap()).await;
+    assert_eq!(read["status"], "none");
+    assert_eq!(read["can_run"], false);
 }
 
 #[tokio::test]

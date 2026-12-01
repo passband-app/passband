@@ -72,10 +72,13 @@ CREATE TABLE IF NOT EXISTS messages (
     --     or edit a ghost, or mark one committed;
     --   * correspondent timezones (§7): only authenticated mail's Date offset
     --     counts, and an invitation is recorded only from authenticated mail
-    --     bound to its organizer.
+    --     bound to its organizer;
+    --   * sender research (docs/SENDER-RESEARCH.md): only an address whose
+    --     newest mail is authenticated can be shown as matching an
+    --     organization's domain.
     -- So the residual gap `sync::ingest::extract_auth_pass` describes (a
     -- verdict forged on an ingestion path where Gmail prepends nothing)
-    -- reaches all three, not only the pixel. Nothing is backfilled: any
+    -- reaches all of these, not only the pixel. Nothing is backfilled: any
     -- re-sync refills the column through the message upsert.
     auth_pass   INTEGER,
     -- WHERE FROM AND THE REAL SENDER DISAGREE (#639): compact JSON of
@@ -2855,10 +2858,24 @@ CREATE TABLE IF NOT EXISTS sender_research (
     result_json   TEXT,
     failure       TEXT,
     web_searches  INTEGER NOT NULL DEFAULT 0,
+    -- When the row entered its present state's wait: queued at, or, once
+    -- running, when that run began.
     requested_at  TEXT NOT NULL,
     researched_at TEXT,
+    -- The run that holds the row: a fresh random id at every start, NULL
+    -- until one. A run that went stale and comes back after a newer one
+    -- started no longer matches it and writes nothing.
+    run_id        INTEGER,
+    -- AUTOMATIC ROWS ONLY, all three. When triage queued the sender: what
+    -- `requested_at` returns to when the row goes back to the queue, so going
+    -- back never extends its age. How many times it has been claimed: a fresh
+    -- sender goes before one put back. 1 once a run that never finished was
+    -- put back, which happens once.
+    queued_at     TEXT,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    recovered     INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(account_id, sender_addr)
 );
--- The refine lane's claim: the newest queued row.
+-- The refine lane's claim, and the queued rows' age.
 CREATE INDEX IF NOT EXISTS idx_sender_research_queue
     ON sender_research(account_id, requested_at) WHERE status = 'queued';

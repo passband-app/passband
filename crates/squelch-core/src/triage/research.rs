@@ -14,15 +14,20 @@
 //! the web said: stored, shown to the human on the contact card, and nothing
 //! else. It never enters a triage prompt and never crosses to `/mcp` (the
 //! invariant test is `crates/squelch-mcp/tests/research_never_crosses.rs`). Its
-//! sources are kept only when a search actually returned them.
+//! sources are kept only when a search actually returned them, and whether
+//! the ADDRESS belongs to the organization is the application's to say, never
+//! the model's ([`serve`]).
 //!
 //! TWO TRIGGERS. Triage queues a sender when a FRESH ARRIVAL's committed
-//! decision has outreach that is [`OutreachAssessment::worth_research`], and
-//! only for a mailbox with the hidden [`crate::features::RESEARCH`] feature;
+//! decision has outreach that is [`OutreachAssessment::worth_research`] (a
+//! personally written pitch triage is unsure the owner wants), and only for a
+//! mailbox with the hidden [`crate::features::RESEARCH`] feature;
 //! the refine lane works the queue newest first under
 //! [`ResearchConfig::auto_daily_cap`]. The contact card runs one on demand
 //! under its own runaway cap, feature or not. Either way a sender is
 //! researched at most once per [`ResearchConfig::cache_days`].
+
+mod platforms;
 
 use super::decision::{MessageDecision, OutreachAssessment};
 use super::llm::{self, LlmOutcome, LlmRequest, ToolSubmission, Usage};
@@ -31,6 +36,7 @@ use crate::config::{Config, ResearchConfig, Stage2Provider};
 use crate::error::Result;
 use crate::features::{self, Features};
 use crate::store::Store;
+use crate::sync::sender_signals::is_format_char;
 use crate::types::AccountId;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -48,26 +54,31 @@ pub const USAGE_CATEGORY: &str = crate::metrics::RESEARCH_USAGE_CATEGORY;
 /// hex, so neither collides with a thread.
 pub const AUTO_BUDGET_KEY: &str = "__sender_research_auto__";
 pub const ON_DEMAND_BUDGET_KEY: &str = "__sender_research_on_demand__";
-/// The `wake_budget` sentinel that remembers, for the rest of the UTC day,
-/// that the endpoint REFUSED a research request outright (a gateway that does
-/// not pass the web search tool, a key or model it does not admit). Nonzero
-/// means no further request is made today: each sender after the first is
-/// recorded unavailable without spending a request or a cap unit.
-pub const REFUSED_TODAY_KEY: &str = "__sender_research_refused__";
+/// The `app_settings` key holding when the endpoint last REFUSED a research
+/// request outright (RFC3339 UTC): a gateway that does not pass the web
+/// search tool, a key or model it does not admit. No request of either
+/// trigger is made for [`REFUSAL_PAUSE`] after it.
+pub const REFUSED_AT_SETTING: &str = "sender_research_refused_at";
+/// How long research pauses after a refusal. Measured from the refusal, not
+/// to a day's end, so a fixed endpoint is asked again within the hour.
+pub const REFUSAL_PAUSE: Duration = Duration::hours(1);
 
 /// How long an `unavailable` or `failed` AUTOMATIC result stands before
 /// triage may queue the sender again.
 pub const AUTO_RETRY_AFTER: Duration = Duration::hours(24);
 /// How long one stands against the owner's own click: short, because a
 /// timeout or a provider hiccup should not cost the button for a day. The
-/// on-demand cap and the refusal memo ([`REFUSED_TODAY_KEY`]) bound what a
+/// on-demand cap and the refusal pause ([`REFUSAL_PAUSE`]) bound what a
 /// retry can spend.
 pub const ON_DEMAND_RETRY_AFTER: Duration = Duration::minutes(15);
 /// A `running` row older than this was left by a run that never finished (a
-/// restart mid-call) and no longer blocks a new one.
+/// restart mid-call) and no longer blocks a new one. An AUTOMATIC one goes
+/// back to the queue, once (`claim_sender_research`).
 pub const STALE_RUNNING: Duration = Duration::minutes(15);
 /// A queued automatic row older than this is dropped unrun: the pitch it was
-/// for has been dealt with, and the cap was full every day since.
+/// for has been dealt with, and the cap was full (or the endpoint refusing)
+/// ever since. Counted from when triage queued it, so a sender put back in
+/// the queue is never kept longer.
 pub const QUEUE_MAX_AGE: Duration = Duration::days(3);
 /// The call's own ceiling. Searches run server-side inside it.
 pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -98,6 +109,10 @@ pub struct ResearchSubject {
     pub domain: String,
     pub claimed_role: Option<String>,
     pub claimed_organization: Option<String>,
+    /// [`SubjectFields::authenticated`]. The APPLICATION's, for
+    /// [`Evidence`]: never serialized, so never sent to the model.
+    #[serde(skip)]
+    pub authenticated: bool,
 }
 
 fn clean(text: Option<&str>, max: usize) -> Option<String> {
@@ -115,6 +130,7 @@ impl ResearchSubject {
         display_name: Option<&str>,
         claimed_role: Option<&str>,
         claimed_organization: Option<&str>,
+        authenticated: bool,
     ) -> Option<Self> {
         let address = address.trim().to_lowercase();
         if address.len() > MAX_ADDR_CHARS
@@ -136,6 +152,7 @@ impl ResearchSubject {
             address,
             claimed_role: clean(claimed_role, MAX_CLAIM_CHARS),
             claimed_organization: clean(claimed_organization, MAX_CLAIM_CHARS),
+            authenticated,
         })
     }
 
@@ -154,7 +171,7 @@ impl ResearchSubject {
 
 /// Whether a committed decision should queue research on its sender: cold
 /// outreach (the gate has already dropped any assessment off first contact)
-/// that is personal and possibly wanted.
+/// that was written for the owner and that triage is unsure they want.
 pub fn wants_research(decision: &MessageDecision) -> bool {
     decision
         .outreach
@@ -181,6 +198,23 @@ pub enum CheckStatus {
     Confirmed,
     Contradicted,
     NotFound,
+    /// A page supports this about the person or organization NAMED, and
+    /// nothing ties the sender's address to them. The application's word,
+    /// never offered to the model: what [`serve`] makes of `confirmed` when
+    /// the address is not shown to belong to the organization.
+    Public,
+}
+
+/// Whether the sender's address was shown to belong to the organization.
+/// Written by the application ([`serve`]), never by the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressStanding {
+    /// The result earned `verified`, and the sender's mail authenticates.
+    DomainMatch,
+    /// Not shown. NOT the same as contradicted: a freemail address, say,
+    /// contradicts nothing by itself.
+    NotShown,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +240,46 @@ pub struct ResearchResult {
     pub checks: Vec<ClaimCheck>,
     pub verdict: Verdict,
     pub sources: Vec<String>,
+}
+
+/// A result as the card gets it ([`serve`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServedResult {
+    #[serde(flatten)]
+    pub result: ResearchResult,
+    pub address: AddressStanding,
+}
+
+/// What the owner may be shown of a stored result. The ONE way a result
+/// leaves the daemon.
+///
+/// A web search can confirm that a person and their organization exist; only
+/// a result that earned `verified` ([`validate`]) also ties THIS ADDRESS to
+/// them, and only while the sender's newest mail still authenticates
+/// (`authenticated_now`, read beside the row, so a spoof that arrives after
+/// the lookup takes the match away at once). Short of that, whatever verdict
+/// the model chose, no check reads as confirming who the sender is:
+/// `confirmed` is served as [`CheckStatus::Public`], which keeps the public
+/// fact, and the address is [`AddressStanding::NotShown`].
+pub fn serve(mut result: ResearchResult, authenticated_now: bool) -> ServedResult {
+    if result.verdict == Verdict::Verified && authenticated_now {
+        return ServedResult {
+            result,
+            address: AddressStanding::DomainMatch,
+        };
+    }
+    if result.verdict == Verdict::Verified {
+        result.verdict = Verdict::Plausible;
+    }
+    for check in &mut result.checks {
+        if check.status == CheckStatus::Confirmed {
+            check.status = CheckStatus::Public;
+        }
+    }
+    ServedResult {
+        result,
+        address: AddressStanding::NotShown,
+    }
 }
 
 /// The schema the submission tool takes. Every field required, absence
@@ -248,11 +322,30 @@ pub fn output_schema() -> Value {
     })
 }
 
-/// One line of display text: folded, trimmed, cut; `None` when blank.
+/// Characters a reader never sees, or that reorder what they do: controls,
+/// the bidi, zero-width and other format characters, variation selectors and
+/// tag characters, and the blank letters (Hangul fillers, the empty braille
+/// cell) that make a string look empty.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || is_format_char(c)
+        || matches!(c,
+            '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}' | '\u{2065}' | '\u{206A}'..='\u{206F}' | '\u{2800}'
+            | '\u{3164}' | '\u{FFA0}' | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
+/// One line of display text: folded, stripped of [`hidden`] characters,
+/// trimmed, cut; `None` when nothing is left to read.
 fn display(text: Option<&str>, max: usize) -> Option<String> {
     let text = text?;
+    // Whitespace controls (a tab, a line break) separate words; folded to
+    // spaces before the rest are dropped.
     let folded = text
         .replace(super::text::LINE_SEPARATORS, " ")
+        .replace('\t', " ")
+        .replace(hidden, "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -260,14 +353,20 @@ fn display(text: Option<&str>, max: usize) -> Option<String> {
     (!super::text::is_blank(&out)).then_some(out)
 }
 
-/// An http(s) URL, or nothing: a source is something the card links to.
+/// An http(s) URL, or nothing: a source is something the card links to. One
+/// with userinfo is refused, because `https://bigbank.example@gmail.com/`
+/// reads as one site and opens another.
 pub(crate) fn web_url(url: &str) -> Option<String> {
     let url = url.trim();
     if url.len() > MAX_URL_CHARS {
         return None;
     }
     let parsed = url::Url::parse(url).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return None;
     }
     Some(parsed.to_string())
@@ -291,39 +390,79 @@ fn url_host(url: &str) -> Option<String> {
         .map(|h| site(&h.to_ascii_lowercase()).to_string())
 }
 
-/// The registrable domain of a host, or `None` for a freemail host, where
-/// the domain says nothing about who sent the mail.
-fn org_domain(host: &str) -> Option<String> {
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let as_addr = format!("x@{host}");
-    let registrable = super::receipt_match::registrable_domain(&as_addr)?;
-    (!super::receipt_match::is_freemail_domain(&registrable)
-        && !super::receipt_match::is_freemail_host(&as_addr))
-    .then_some(registrable)
+/// The origin of a URL, as a URL: no path, query or fragment.
+fn origin(url: &str) -> Option<String> {
+    let mut url = url::Url::parse(url).ok()?;
+    url.set_path("/");
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
 }
 
-/// What one call actually did, against which its answer is held: the URLs
-/// its searches returned, how many searches the provider says it ran, and the
-/// domain the sender's mail came from.
+/// A domain as a URL spells its host: lowercased and, for an international
+/// name, in ASCII. `None` for anything that is not a domain name; an IP
+/// address belongs to no organization.
+fn ascii_host(domain: &str) -> Option<String> {
+    match url::Host::parse(domain.trim().trim_end_matches('.')).ok()? {
+        url::Host::Domain(host) => Some(host),
+        url::Host::Ipv4(_) | url::Host::Ipv6(_) => None,
+    }
+}
+
+/// The domain that identifies ONE organization behind a host
+/// ([`super::ghost::organisation_domain`]: the full Public Suffix List, no
+/// freemail, no shared tenant), or `None`, also for a host on a shared
+/// platform ([`platforms::is_shared`]). Both lists read the WHOLE host: some
+/// shared hosts sit under an organization's own domain.
+fn org_domain(host: &str) -> Option<String> {
+    let host = ascii_host(host)?;
+    if platforms::is_shared(&host) {
+        return None;
+    }
+    super::ghost::organisation_domain(&host)
+}
+
+/// What one call actually did, and what the application knows about the
+/// sender, against which its answer is held.
 #[derive(Debug, Clone, Copy)]
 pub struct Evidence<'a> {
+    /// The URLs the call's searches returned.
     pub result_urls: &'a [String],
+    /// How many searches the provider REPORTED. Zero when it reported none,
+    /// and when a gateway dropped the field.
     pub web_searches: u64,
+    /// The domain the sender's mail came from.
     pub sender_domain: &'a str,
+    /// [`SubjectFields::authenticated`].
+    pub authenticated: bool,
 }
 
-/// Hold the model's answer to the bounds, whatever it wrote. A source is kept
-/// only when one of the call's searches returned it, so the card never links a
-/// URL the model made up; the organization's website only when a search
-/// returned a page on its host, or it is the sender's own domain. `verified`
-/// is the model's word and is CAPPED at `plausible` unless the call shows it:
-/// a search ran, a source survived, a claim was confirmed, and the sender's
-/// address is on the organization's own (non-freemail) domain. `Err` is a
-/// redacted kind.
+/// The failure of an answer no search stands behind. Retryable: the model
+/// answered without looking.
+pub const NO_SEARCH: &str = "no_search";
+
+/// Hold the model's answer to the bounds, whatever it wrote.
+///
+/// An answer needs a search behind it: none reported AND none returning a
+/// URL is [`NO_SEARCH`]. Both are read because a gateway may drop the count;
+/// returned URLs are themselves proof a search ran, so an answer with them
+/// is as good as one with the count.
+///
+/// A source is kept only when one of the call's searches returned it, so the
+/// card never links a URL the model made up. The organization's website is
+/// kept when a search returned a page on its host. Failing that, the
+/// sender's own host is kept as its ORIGIN (the path would be the model's),
+/// and only when that host identifies one organization ([`org_domain`]).
+///
+/// `verified` is the model's word and is CAPPED at `plausible` unless
+/// [`earned_verified`]. `Err` is a redacted kind.
 pub fn validate(
     mut result: ResearchResult,
     evidence: &Evidence<'_>,
 ) -> std::result::Result<ResearchResult, String> {
+    if evidence.web_searches == 0 && evidence.result_urls.is_empty() {
+        return Err(NO_SEARCH.into());
+    }
     result.who = display(Some(&result.who), MAX_WHO_CHARS).ok_or("empty_who")?;
     let returned: Vec<String> = evidence
         .result_urls
@@ -331,11 +470,20 @@ pub fn validate(
         .filter_map(|u| web_url(u))
         .collect();
     let returned_hosts: Vec<String> = returned.iter().filter_map(|u| url_host(u)).collect();
-    let sender_site = site(&evidence.sender_domain.trim().to_ascii_lowercase()).to_string();
+    let own_site = ascii_host(evidence.sender_domain)
+        .filter(|host| org_domain(host).is_some())
+        .map(|host| site(&host).to_string());
     let org = &mut result.organization;
     org.name = display(org.name.as_deref(), MAX_ORG_FIELD_CHARS);
-    org.website = org.website.as_deref().and_then(web_url).filter(|w| {
-        url_host(w).is_some_and(|host| host == sender_site || returned_hosts.contains(&host))
+    org.website = org.website.as_deref().and_then(web_url).and_then(|w| {
+        let host = url_host(&w)?;
+        if returned_hosts.contains(&host) {
+            Some(w)
+        } else if own_site.as_ref() == Some(&host) {
+            origin(&w)
+        } else {
+            None
+        }
     });
     org.what_it_does = display(org.what_it_does.as_deref(), MAX_ORG_FIELD_CHARS);
     org.size_hint = display(org.size_hint.as_deref(), MAX_ORG_FIELD_CHARS);
@@ -362,27 +510,39 @@ pub fn validate(
     }
     sources.truncate(MAX_SOURCES);
     result.sources = sources;
-    if result.verdict == Verdict::Verified && !earned_verified(&result, evidence) {
+    if result.verdict == Verdict::Verified && !earned_verified(&result, evidence, &returned_hosts) {
         result.verdict = Verdict::Plausible;
     }
     Ok(result)
 }
 
-/// Whether the call itself backs a `verified`: see [`validate`]. Run on the
-/// already filtered result.
-fn earned_verified(result: &ResearchResult, evidence: &Evidence<'_>) -> bool {
+/// Whether the evidence backs a `verified`: the sender's mail authenticates
+/// (an unauthenticated From names any domain it likes), a source survived
+/// (so a search ran), a claim is confirmed, and the sender's address, the
+/// organization's website and a page a search returned are all on one
+/// organization's domain. That page is required because the website may have
+/// been kept only for being the sender's own, where it would match itself.
+/// Run on the already filtered result.
+fn earned_verified(
+    result: &ResearchResult,
+    evidence: &Evidence<'_>,
+    returned_hosts: &[String],
+) -> bool {
     let confirmed = result
         .checks
         .iter()
         .any(|c| c.status == CheckStatus::Confirmed);
-    let same_org = match (
-        org_domain(evidence.sender_domain),
-        result.organization.website.as_deref().and_then(url_host),
-    ) {
-        (Some(sender), Some(website)) => org_domain(&website).is_some_and(|w| w == sender),
-        _ => false,
-    };
-    evidence.web_searches > 0 && !result.sources.is_empty() && confirmed && same_org
+    let same_org = org_domain(evidence.sender_domain).is_some_and(|sender| {
+        let is_senders = |host: &str| org_domain(host).as_ref() == Some(&sender);
+        result
+            .organization
+            .website
+            .as_deref()
+            .and_then(url_host)
+            .is_some_and(|host| is_senders(&host))
+            && returned_hosts.iter().any(|host| is_senders(host))
+    });
+    evidence.authenticated && !result.sources.is_empty() && confirmed && same_org
 }
 
 // ---------------------------------------------------------------------------
@@ -461,11 +621,15 @@ pub struct SenderResearchRow {
     pub web_searches: u64,
     pub requested_at: DateTime<Utc>,
     pub researched_at: Option<DateTime<Utc>>,
+    /// [`SubjectFields::authenticated`] as of THIS read, not as of the run:
+    /// what [`serve`] holds a stored `verified` to.
+    pub authenticated: bool,
 }
 
 impl SenderResearchRow {
     /// Whether this row stands, so a new run of `trigger` must not start. THE
-    /// CACHE: a result stands for `cache_days`, an unavailable or failed one
+    /// CACHE: a result stands for `cache_days` (one that no longer decodes is
+    /// no result and does not stand), an unavailable or failed one
     /// for [`AUTO_RETRY_AFTER`] against triage and [`ON_DEMAND_RETRY_AFTER`]
     /// against the owner, a run in flight until it is [`STALE_RUNNING`]. A
     /// QUEUED row stands against another automatic request (it is already
@@ -474,7 +638,9 @@ impl SenderResearchRow {
         let since =
             |at: Option<DateTime<Utc>>, window: Duration| at.is_some_and(|at| now - at < window);
         match self.status {
-            ResearchStatus::Done => since(self.researched_at, Duration::days(cache_days)),
+            ResearchStatus::Done => {
+                self.result.is_some() && since(self.researched_at, Duration::days(cache_days))
+            }
             ResearchStatus::Unavailable | ResearchStatus::Failed => {
                 let window = match trigger {
                     Trigger::Auto => AUTO_RETRY_AFTER,
@@ -498,7 +664,16 @@ pub struct SubjectFields {
     /// From the newest decision on their mail that assessed outreach.
     pub claimed_role: Option<String>,
     pub claimed_organization: Option<String>,
+    /// The newest inbound, non-spam mail from this address passed
+    /// authentication (`messages.auth_pass = 1`; NULL and 0 are both no, and
+    /// so is no mail). See `sender_authenticated` in the store for what
+    /// counts as newest.
+    pub authenticated: bool,
 }
+
+/// One run's hold on its row. A run that comes back after a newer one took
+/// the row over (it had gone stale) no longer holds it, and writes nothing.
+pub type RunId = i64;
 
 // ---------------------------------------------------------------------------
 // The model
@@ -528,6 +703,12 @@ impl ResearchCall {
         }
     }
 
+    /// The endpoint refused a request it was sent, for a reason no retry
+    /// changes until somebody fixes it.
+    fn refused(&self) -> bool {
+        self.unavailable && self.calls > 0
+    }
+
     /// Recorded failed without a request (no subject, a store error after the
     /// row was claimed).
     fn failed_unsent(kind: &str) -> Self {
@@ -541,8 +722,6 @@ impl ResearchCall {
 /// The failure recorded on a row a store error interrupted after it was
 /// marked running, so the card's spinner ends.
 pub const INTERRUPTED: &str = "interrupted";
-/// The failure recorded when the endpoint already refused research today.
-pub const REFUSED_TODAY: &str = "refused_today";
 
 /// The investigation model with the web search tool. Same resolution as the
 /// profile pass: the configured endpoint, the agent's model (stage 2's when
@@ -667,6 +846,8 @@ impl ResearchClient {
             name: SUBMIT_TOOL,
             description: "Submit what you found about the sender, once, using the supplied schema.",
             server_tools: std::slice::from_ref(&tool),
+            missing_kind: "missing_research_submission",
+            invalid_kind: "invalid_research_submission",
         };
         let call = tokio::time::timeout(
             self.timeout + std::time::Duration::from_secs(5),
@@ -704,6 +885,7 @@ impl ResearchClient {
                                     result_urls: &out.result_urls,
                                     web_searches: out.web_search_requests,
                                     sender_domain: &subject.domain,
+                                    authenticated: subject.authenticated,
                                 },
                             )
                         }),
@@ -749,6 +931,7 @@ pub fn load_subject<S: Store + ?Sized>(
         fields.display_name.as_deref(),
         fields.claimed_role.as_deref(),
         fields.claimed_organization.as_deref(),
+        fields.authenticated,
     ))
 }
 
@@ -759,10 +942,15 @@ pub fn auto_enabled(cfg: &ResearchConfig, features: &Features) -> bool {
     cfg.enabled && features.enabled(features::RESEARCH)
 }
 
-/// Whether the endpoint already refused a research request today
-/// ([`REFUSED_TODAY_KEY`]).
-fn refused_today<S: Store + ?Sized>(store: &S, account: AccountId, day: &str) -> Result<bool> {
-    Ok(store.stage2_budget_used(account, REFUSED_TODAY_KEY, day)? > 0)
+/// Whether research is paused: the endpoint refused a request less than
+/// [`REFUSAL_PAUSE`] ago, on whichever day that was. A stamp further than
+/// that in the FUTURE (the clock was set back) is ignored rather than
+/// pausing research until the clock catches up.
+fn paused<S: Store + ?Sized>(store: &S, account: AccountId, now: DateTime<Utc>) -> Result<bool> {
+    let refused_at = store
+        .get_app_setting(account, REFUSED_AT_SETTING)?
+        .and_then(|at| DateTime::parse_from_rfc3339(&at).ok());
+    Ok(refused_at.is_some_and(|at| (now - at.to_utc()).abs() < REFUSAL_PAUSE))
 }
 
 /// Triage's trigger: queue the sender of a committed decision when it
@@ -788,6 +976,63 @@ pub fn queue_for_decision<S: Store + ?Sized>(
     store.queue_sender_research(account, &sender.trim().to_lowercase(), now, cfg.cache_days)
 }
 
+/// Whether an on-demand lookup would run, and if not, why not.
+#[derive(Debug)]
+enum Gate {
+    Open(ResearchSubject),
+    Standing(SenderResearchRow),
+    Capped,
+    Paused,
+    Refused,
+}
+
+/// The whole on-demand policy in one read-only place, so what the card is
+/// told it may do ([`can_run`]) is what [`begin_on_demand`] does.
+fn on_demand_gate<S: Store + ?Sized>(
+    store: &S,
+    cfg: &ResearchConfig,
+    account: AccountId,
+    addr: &str,
+    now: DateTime<Utc>,
+) -> Result<Gate> {
+    if !cfg.enabled {
+        return Ok(Gate::Refused);
+    }
+    if let Some(row) = store.sender_research(account, addr)?
+        && row.blocks(Trigger::OnDemand, now, cfg.cache_days)
+    {
+        return Ok(Gate::Standing(row));
+    }
+    let Some(subject) = load_subject(store, account, addr)? else {
+        return Ok(Gate::Refused);
+    };
+    if paused(store, account, now)? {
+        return Ok(Gate::Paused);
+    }
+    if store.stage2_budget_used(account, ON_DEMAND_BUDGET_KEY, &utc_day(now))?
+        >= cfg.on_demand_daily_cap
+    {
+        return Ok(Gate::Capped);
+    }
+    Ok(Gate::Open(subject))
+}
+
+/// Whether [`begin_on_demand`] would run a lookup on `addr` now. Reads only.
+/// The wire (a model with the search tool) is the caller's to check.
+pub fn can_run<S: Store + ?Sized>(
+    store: &S,
+    cfg: &ResearchConfig,
+    account: AccountId,
+    addr: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let addr = addr.trim().to_lowercase();
+    Ok(matches!(
+        on_demand_gate(store, cfg, account, &addr, now)?,
+        Gate::Open(_)
+    ))
+}
+
 /// How an on-demand request begins.
 #[derive(Debug)]
 pub enum Begin {
@@ -795,11 +1040,26 @@ pub enum Begin {
     Standing(SenderResearchRow),
     /// Today's on-demand cap is spent.
     Capped,
+    /// The endpoint refused a request within the last [`REFUSAL_PAUSE`].
+    /// NOTHING IS WRITTEN: a queued sender stays queued, and the owner can
+    /// look anyone up the moment the pause ends.
+    Paused,
     /// Research is off, or this address cannot be researched (the owner's
     /// own, or not an address).
     Refused,
-    /// The row is now `running`; run the call and [`finish`] it.
-    Run(ResearchSubject),
+    /// The row is now `running` under `run`; make the call and [`finish`] it.
+    Run {
+        subject: ResearchSubject,
+        run: RunId,
+    },
+}
+
+/// What `Store::start_sender_research` did.
+#[derive(Debug, PartialEq)]
+pub enum Start {
+    /// This row stands; nothing was written.
+    Standing(Box<SenderResearchRow>),
+    Started(RunId),
 }
 
 /// The contact card's trigger, before the call. Marks the row `running`, so a
@@ -812,66 +1072,43 @@ pub fn begin_on_demand<S: Store + ?Sized>(
     addr: &str,
     now: DateTime<Utc>,
 ) -> Result<Begin> {
-    if !cfg.enabled {
-        return Ok(Begin::Refused);
-    }
     let addr = addr.trim().to_lowercase();
-    if let Some(row) = store.sender_research(account, &addr)?
-        && row.blocks(Trigger::OnDemand, now, cfg.cache_days)
-    {
-        return Ok(Begin::Standing(row));
-    }
-    let Some(subject) = load_subject(store, account, &addr)? else {
-        return Ok(Begin::Refused);
+    let subject = match on_demand_gate(store, cfg, account, &addr, now)? {
+        Gate::Open(subject) => subject,
+        Gate::Standing(row) => return Ok(Begin::Standing(row)),
+        Gate::Capped => return Ok(Begin::Capped),
+        Gate::Paused => return Ok(Begin::Paused),
+        Gate::Refused => return Ok(Begin::Refused),
     };
-    let day = utc_day(now);
-    if store.stage2_budget_used(account, ON_DEMAND_BUDGET_KEY, &day)? >= cfg.on_demand_daily_cap {
-        return Ok(Begin::Capped);
-    }
-    if let Some(row) = store.start_sender_research(account, &addr, now, cfg.cache_days)? {
+    let run = match store.start_sender_research(account, &addr, now, cfg.cache_days)? {
+        Start::Started(run) => run,
         // Another request started it between the read and here.
-        return Ok(Begin::Standing(row));
-    }
+        Start::Standing(row) => return Ok(Begin::Standing(*row)),
+    };
     // The row is `running` from here: every way out records an outcome on
     // it, so the card never spins on a run nobody is making.
-    let charged = refused_today(store, account, &day).and_then(|refused| {
-        if refused {
-            return Ok(false);
-        }
-        store.stage2_increment_budget(account, ON_DEMAND_BUDGET_KEY, &day)?;
-        Ok(true)
-    });
-    match charged {
-        Ok(true) => Ok(Begin::Run(subject)),
-        Ok(false) => {
-            let call = ResearchCall::unavailable(REFUSED_TODAY);
-            let row = finish(store, account, &addr, &call, now)?;
-            Ok(row.map_or(Begin::Refused, Begin::Standing))
-        }
-        Err(e) => {
-            let _ = finish(
-                store,
-                account,
-                &addr,
-                &ResearchCall::failed_unsent(INTERRUPTED),
-                now,
-            );
-            Err(e)
-        }
+    if let Err(e) = store.stage2_increment_budget(account, ON_DEMAND_BUDGET_KEY, &utc_day(now)) {
+        interrupt(store, account, &addr, run, now);
+        return Err(e);
     }
+    Ok(Begin::Run { subject, run })
 }
 
-/// Record a call: its usage on the `research` ledger line (a call that
-/// reported none is still billed as a call), the refusal memo when the
-/// endpoint refused a request it was sent ([`REFUSED_TODAY_KEY`]), then its
-/// outcome on the row. Returns the row as stored.
-pub fn finish<S: Store + ?Sized>(
+/// Settle a run a store error cut short, so nothing waits on it.
+fn interrupt<S: Store + ?Sized>(
     store: &S,
     account: AccountId,
     addr: &str,
-    call: &ResearchCall,
+    run: RunId,
     now: DateTime<Utc>,
-) -> Result<Option<SenderResearchRow>> {
+) {
+    let call = ResearchCall::failed_unsent(INTERRUPTED);
+    let _ = finish(store, account, addr, run, &call, now);
+}
+
+/// Bill a call on the `research` ledger line. One that reported no usage is
+/// still billed as a call.
+fn bill<S: Store + ?Sized>(store: &S, account: AccountId, call: &ResearchCall, now: DateTime<Utc>) {
     let day = utc_day(now);
     let tokens = call
         .usage
@@ -886,12 +1123,47 @@ pub fn finish<S: Store + ?Sized>(
             eprintln!("squelch: research usage not recorded ({e})");
         }
     }
-    if call.unavailable
-        && call.calls > 0
-        && let Err(e) = store.stage2_increment_budget(account, REFUSED_TODAY_KEY, &day)
-    {
-        eprintln!("squelch: research refusal not remembered ({e})");
+}
+
+/// Start the pause ([`REFUSED_AT_SETTING`]). `false` when it could not be
+/// stored, so nothing is paused.
+fn pause<S: Store + ?Sized>(store: &S, account: AccountId, now: DateTime<Utc>) -> bool {
+    match store.set_app_setting(account, REFUSED_AT_SETTING, &now.to_rfc3339()) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("squelch: research refusal not remembered ({e})");
+            false
+        }
     }
+}
+
+/// Record a call: its usage ([`bill`]), the pause when the endpoint refused
+/// it, then its outcome on the row `run` still holds. Returns the row as
+/// stored, which is a newer run's when this one had lost it.
+pub fn finish<S: Store + ?Sized>(
+    store: &S,
+    account: AccountId,
+    addr: &str,
+    run: RunId,
+    call: &ResearchCall,
+    now: DateTime<Utc>,
+) -> Result<Option<SenderResearchRow>> {
+    bill(store, account, call, now);
+    if call.refused() {
+        pause(store, account, now);
+    }
+    settle(store, account, addr, run, call, now)
+}
+
+/// [`finish`] without the accounting: the outcome on the row.
+fn settle<S: Store + ?Sized>(
+    store: &S,
+    account: AccountId,
+    addr: &str,
+    run: RunId,
+    call: &ResearchCall,
+    now: DateTime<Utc>,
+) -> Result<Option<SenderResearchRow>> {
     let (status, result, failure) = match &call.result {
         Ok(result) => (ResearchStatus::Done, Some(result), None),
         Err(kind) if call.unavailable => (ResearchStatus::Unavailable, None, Some(kind.as_str())),
@@ -901,6 +1173,7 @@ pub fn finish<S: Store + ?Sized>(
     store.finish_sender_research(
         account,
         &addr,
+        run,
         status,
         result,
         failure,
@@ -914,6 +1187,10 @@ pub fn finish<S: Store + ?Sized>(
 #[derive(Debug, PartialEq)]
 pub enum AutoRound {
     Off,
+    /// The endpoint refused a request within the last [`REFUSAL_PAUSE`], on
+    /// this round or before it. The queue is kept, the sender this round
+    /// asked about included.
+    Paused,
     /// Today's automatic cap is spent; the queue waits for tomorrow.
     Capped,
     /// Nothing queued.
@@ -924,11 +1201,19 @@ pub enum AutoRound {
     },
 }
 
-/// One automatic round: at most one queued sender (the newest), under the
-/// daily cap, charged before the call so a call that never returns still
-/// counts. `client` is asked for only once a row is claimed, so an idle round
-/// builds nothing; `None` (no model configured) records the row unavailable.
-/// Off unless [`auto_enabled`].
+/// One automatic round: at most one queued sender, under the daily cap,
+/// charged before the call so a call that never returns still counts.
+/// `client` is asked for only once a row is claimed, so an idle round builds
+/// nothing; `None` (no model configured) records the row unavailable. Off
+/// unless [`auto_enabled`].
+///
+/// A REFUSAL IS ABOUT THE ENDPOINT, NOT THE SENDER, and triage queues a
+/// sender once, so the sender goes back to the queue and waits out the pause
+/// there. What bounds the retries: the pause admits one request an hour, each
+/// is charged to the cap and never refunded, and the sender's place in the
+/// queue still expires [`QUEUE_MAX_AGE`] after triage first queued it. A
+/// pause that could not be stored puts nothing back, since without it the
+/// next round would ask again at once.
 pub async fn auto_round<S: Store + ?Sized>(
     store: &S,
     cfg: &ResearchConfig,
@@ -940,29 +1225,34 @@ pub async fn auto_round<S: Store + ?Sized>(
     if !auto_enabled(cfg, features) {
         return Ok(AutoRound::Off);
     }
+    if paused(store, account, now)? {
+        return Ok(AutoRound::Paused);
+    }
     let day = utc_day(now);
     if store.stage2_budget_used(account, AUTO_BUDGET_KEY, &day)? >= cfg.auto_daily_cap {
         return Ok(AutoRound::Capped);
     }
-    let Some(addr) = store.claim_sender_research(account, now, QUEUE_MAX_AGE)? else {
+    let Some((addr, run)) = store.claim_sender_research(account, now, QUEUE_MAX_AGE)? else {
         return Ok(AutoRound::Idle);
     };
     // The row is `running` from here: a store error still records an
     // outcome on it before it is returned, so it never spins forever.
+    let started = std::time::Instant::now();
     let call = match auto_call(store, account, &addr, client, &day).await {
         Ok(call) => call,
         Err(e) => {
-            let _ = finish(
-                store,
-                account,
-                &addr,
-                &ResearchCall::failed_unsent(INTERRUPTED),
-                now,
-            );
+            interrupt(store, account, &addr, run, now);
             return Err(e);
         }
     };
-    let row = finish(store, account, &addr, &call, now)?;
+    // The outcome, and any pause, is stamped when the call came back.
+    let now = now + Duration::from_std(started.elapsed()).unwrap_or_default();
+    bill(store, account, &call, now);
+    if call.refused() && pause(store, account, now) {
+        store.requeue_sender_research(account, &addr, run)?;
+        return Ok(AutoRound::Paused);
+    }
+    let row = settle(store, account, &addr, run, &call, now)?;
     Ok(AutoRound::Ran {
         addr,
         status: row.map_or(ResearchStatus::Failed, |r| r.status),
@@ -980,14 +1270,10 @@ async fn auto_call<S: Store + ?Sized>(
     let Some(subject) = load_subject(store, account, addr)? else {
         return Ok(ResearchCall::failed_unsent("no_subject"));
     };
-    // Not charged: no request is made without a wire that has the tool, or
-    // to an endpoint that refused research earlier today.
+    // Not charged: no request is made without a wire that has the tool.
     let Some(client) = client().filter(ResearchClient::available) else {
         return Ok(ResearchCall::unavailable(llm::SERVER_TOOLS_UNSUPPORTED));
     };
-    if refused_today(store, account, day)? {
-        return Ok(ResearchCall::unavailable(REFUSED_TODAY));
-    }
     store.stage2_increment_budget(account, AUTO_BUDGET_KEY, day)?;
     Ok(client.research(&subject).await)
 }

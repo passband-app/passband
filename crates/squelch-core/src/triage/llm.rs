@@ -212,12 +212,19 @@ pub struct ToolSubmission<'a> {
     /// Anthropic server tools sent beside the submission tool (the web search
     /// tool, for the sender research). Empty for the agent step.
     pub server_tools: &'a [serde_json::Value],
+    /// The failure kinds for an answer that never called the tool, and for
+    /// one that called it wrongly. Each caller's own, so one feature's
+    /// failures never read as another's.
+    pub missing_kind: &'a str,
+    pub invalid_kind: &'a str,
 }
 
 const AGENT_SUBMISSION: ToolSubmission<'static> = ToolSubmission {
     name: AGENT_SUBMISSION_TOOL,
     description: "Submit the next investigation step using the supplied schema.",
     server_tools: &[],
+    missing_kind: "missing_agent_submission",
+    invalid_kind: "invalid_agent_submission",
 };
 
 /// One call with server tools, and how many web searches the provider says it
@@ -775,7 +782,7 @@ fn anthropic_outcome(
         // searches), not an answer; only a client `tool_use` is.
         let mut calls = content.iter().filter(|block| block.kind == "tool_use");
         let Some(call) = calls.next() else {
-            return LlmOutcome::Failed("missing_agent_submission".into(), usage);
+            return LlmOutcome::Failed(submission.missing_kind.into(), usage);
         };
         if stop_reason != Some("tool_use")
             || calls.next().is_some()
@@ -785,7 +792,7 @@ fn anthropic_outcome(
                 .as_ref()
                 .is_some_and(serde_json::Value::is_object)
         {
-            return LlmOutcome::Failed("invalid_agent_submission".into(), usage);
+            return LlmOutcome::Failed(submission.invalid_kind.into(), usage);
         }
         return LlmOutcome::Ok(call.input.as_ref().unwrap().to_string(), usage);
     }
@@ -1064,6 +1071,8 @@ mod tests {
         name: "submit_sender_research",
         description: "",
         server_tools: &[],
+        missing_kind: "missing_research_submission",
+        invalid_kind: "invalid_research_submission",
     };
 
     /// The basic tool's direct search, and dynamic filtering's search run

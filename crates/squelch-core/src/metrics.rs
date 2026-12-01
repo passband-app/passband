@@ -1527,8 +1527,9 @@ pub fn runs_investigation_model(category: &str) -> bool {
 
 /// Sender research (docs/SENDER-RESEARCH.md). Runs the investigation model,
 /// so it is priced at the stage-2 rates ([`runs_investigation_model`]). Its
-/// web searches are billed per search by the provider, beside these tokens,
-/// and are counted on the research row, not in this ledger.
+/// web searches are billed per search by the provider, beside these tokens.
+/// The ledger has no column for them, so no estimate includes them; the
+/// research row holds the count (docs/SENDER-RESEARCH.md, "Spend").
 pub const RESEARCH_USAGE_CATEGORY: &str = "research";
 
 /// Does this ledger category run [`crate::config::NotifyConfig::model`]? The

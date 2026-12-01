@@ -20,12 +20,13 @@ struct CalendarFoldTests {
 
     static func row(
         _ id: Int, _ title: String?, _ start: String?, received: String, change: String? = nil,
-        thread: String? = nil, message: Int? = nil
+        thread: String? = nil, message: Int? = nil, zone: String? = nil
     ) -> CalendarUpdate {
         CalendarUpdate(
             id: id, message_id: message ?? id, thread_id: thread ?? "t\(id)", kind: .event,
             event_title: title,
-            starts_at: start, organizer: nil, received_at: received, change: change)
+            starts_at: start, organizer: nil, received_at: received,
+            start_timezone: zone, change: change)
     }
 
     static let party = "Northside Collective Presents Halcyon Drift"
@@ -149,8 +150,62 @@ struct CalendarFoldTests {
             received: "2026-12-01T18:00:00Z", change: "created")
         check(CalendarUpdate.folded([reminder, booked]).map(\.id) == [1], "one call, the booking's row")
         check(CalendarUpdate.folded([booked, reminder]).map(\.id) == [1], "in either order")
-        let swapped = row(3, "Acme Studio: Intro Call", at, received: "2026-12-01T19:00:00Z")
-        check(CalendarUpdate.folded([booked, swapped]).map(\.id) == [1], "words in another order")
+        // Titles that are different events at one time, in either order:
+        // a label, a direction, a number's place, one more word.
+        for (x, y) in [
+            ("Group A Swim Lesson", "Group B Swim Lesson"),
+            ("Track A: Opening Keynote", "Track B: Opening Keynote"),
+            ("U10 Hawks at Eagles", "U10 Eagles at Hawks"),
+            ("Flight SFO to LAX", "Flight LAX to SFO"),
+            ("Tennis Lesson 1, Court 2", "Tennis Lesson 2, Court 1"),
+            ("U10 Soccer Game", "U10 Girls Soccer Game"),
+            ("Mia Swim Lesson", "Mia and Noah Swim Lesson"),
+            ("Cloud Summit Keynote", "Cloud Summit Partner Keynote"),
+            ("Sam's lunch", "Lunch at Mel's with Sam"),
+        ] {
+            let a = row(20, x, at, received: "2026-12-01T06:00:00Z")
+            let b = row(21, y, at, received: "2026-12-01T07:00:00Z")
+            check(CalendarUpdate.folded([a, b]).count == 2, "two events: \(x) / \(y)")
+            check(CalendarUpdate.folded([b, a]).count == 2, "two events: \(y) / \(x)")
+        }
+        // Exactly three words are enough.
+        let dental = row(22, "Dental Cleaning with Mia", at, received: "2026-12-01T06:00:00Z")
+        let dash = row(23, "Dental Cleaning: Mia", at, received: "2026-12-01T07:00:00Z")
+        check(CalendarUpdate.folded([dental, dash]).map(\.id) == [22], "three words fold")
+        // A general title never swallows two people's.
+        let school = [
+            row(24, "Lincoln School Conference", at, received: "2026-12-01T09:00:00Z"),
+            row(25, "Lincoln School Emma Conference", at, received: "2026-12-01T08:00:00Z"),
+            row(26, "Lincoln School Noah Conference", at, received: "2026-12-01T07:00:00Z"),
+        ]
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            check(
+                CalendarUpdate.folded(order.map { school[$0] }).count == 3,
+                "three conferences: \(order)")
+        }
+        // One message's two records, and an earlier copy of the second: the
+        // first is never folded away.
+        let one = row(30, "Intro Call Coach", at, received: "2026-12-01T10:00:00Z", message: 10)
+        let two = row(31, "Intro Call with Coach", at, received: "2026-12-01T10:00:00Z", message: 10)
+        let copy = row(32, "Intro Call with Coach", at, received: "2026-12-01T05:00:00Z")
+        for rows in [[one, two, copy], [copy, one, two], [two, one, copy], [copy, two, one]] {
+            check(
+                Set(CalendarUpdate.folded(rows).map(\.id)) == [30, 32],
+                "split records stand: \(rows.map(\.id))")
+        }
+        // Known offsets must agree; a missing one is no conflict.
+        func pair(_ a: String, _ az: String?, _ b: String, _ bz: String?) -> Int {
+            CalendarUpdate.folded([
+                row(40, "Intro Call with Coach", a, received: "2026-12-01T06:00:00Z", zone: az),
+                row(41, "Intro Call (Coach)", b, received: "2026-12-01T07:00:00Z", zone: bz),
+            ]).count
+        }
+        let west = "America/Los_Angeles", east = "America/New_York"
+        check(pair(at + "-08:00", nil, at + "-05:00", nil) == 2, "two offsets")
+        check(pair(at, west, at, east) == 2, "two zones")
+        check(pair(at + "-05:00", nil, at, west) == 2, "an offset against a zone")
+        check(pair(at + "-08:00", nil, at, west) == 1, "an offset and its zone")
+        check(pair(at + "-08:00", nil, at, nil) == 1, "an offset and none")
         // Each title has a word the other lacks.
         let nurse = row(
             4, "Free 20-Minute Intro Call with Nurse (Acme Studio)", at,
@@ -165,9 +220,9 @@ struct CalendarFoldTests {
             6, "Free 20-Minute Intro Call (Coach) Acme Studio", "2026-12-04",
             received: "2026-12-01T18:00:00Z")
         check(CalendarUpdate.folded([booked, day]).count == 2, "a date alone stands")
-        // Two words are too few, and connecting words are not words here.
+        // Two words are too few: connecting words do not count toward three.
         let sam = row(7, "Lunch with Sam", at, received: "2026-12-01T05:00:00Z")
-        let team = row(8, "Sam and team lunch", at, received: "2026-12-01T05:00:00Z")
+        let team = row(8, "Lunch: Sam", at, received: "2026-12-01T05:00:00Z")
         check(CalendarUpdate.folded([sam, team]).count == 2, "two words do not fold")
         // Records of one message, and news, keep their rows.
         let sibling = row(
@@ -178,6 +233,7 @@ struct CalendarFoldTests {
             10, "Free 20-Minute Intro Call (Coach) Acme Studio", at,
             received: "2026-12-02T06:00:00Z", change: "cancelled")
         check(CalendarUpdate.folded([booked, off]).count == 2, "a cancellation keeps its row")
+        check(CalendarUpdate.folded([off, booked]).count == 2, "a cancellation first keeps its row")
     }
 
     static func aRelayedThreadIsOneEvent() {

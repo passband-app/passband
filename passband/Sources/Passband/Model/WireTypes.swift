@@ -982,11 +982,13 @@ extension CalendarUpdate {
     /// with an offset and the next one's without, and those are one start.
     ///
     /// At the same TIMED start from two messages, connecting words do not
-    /// count and neither does word order: a booking site's confirmation and
-    /// its reminder put the same words together differently ("Intro Call with
-    /// Coach (Acme Studio)", "Intro Call (Coach) – Acme Studio"). One title's
-    /// words must all be in the other's, at least three of them. Like the
-    /// thread rule below, it never joins records split from one message.
+    /// count: a booking site's confirmation and its reminder join one title
+    /// differently ("Intro Call with Coach (Acme Studio)", "Intro Call
+    /// (Coach) – Acme Studio"). What is left must be the same words in the
+    /// same order, at least three of them. Order carries meaning ("SFO to
+    /// LAX"), and one extra word can be another event ("Girls"). Known UTC
+    /// offsets must agree, and a record whose own message holds another at
+    /// that start never folds this way: the message says they are two.
     ///
     /// Mail in ONE THREAD at the same TIMED start is one event whatever the
     /// model titled it: a rental site relays each landlord message as a new
@@ -1021,16 +1023,31 @@ extension CalendarUpdate {
                 Array(long[$0..<($0 + short.count)]) == short
             }
         }
-        let connecting: Set<Substring> = ["a", "an", "the", "with", "at", "for", "of", "in", "on", "by"]
-        // The same words, whatever joins or orders them. Counted, so a word
-        // one title says twice must be in the other twice.
+        // Never "a": it is a label in "Group A".
+        let connecting: Set<Substring> = ["an", "the", "with", "at", "for", "of"]
         func sameWords(_ a: [Substring], _ b: [Substring]) -> Bool {
-            let x = a.filter { !connecting.contains($0) }, y = b.filter { !connecting.contains($0) }
-            let (short, long) = x.count <= y.count ? (x, y) : (y, x)
-            guard short.count >= 3 else { return false }
-            let have = Dictionary(long.map { ($0, 1) }, uniquingKeysWith: +)
-            return Dictionary(short.map { ($0, 1) }, uniquingKeysWith: +)
-                .allSatisfy { have[$0.key, default: 0] >= $0.value }
+            let x = a.filter { !connecting.contains($0) }
+            return x.count >= 3 && x == b.filter { !connecting.contains($0) }
+        }
+        // A timed start's seconds from UTC, when the mail gave an offset or a
+        // zone.
+        func utcOffset(_ r: CalendarUpdate) -> Int? {
+            guard let s = r.starts_at, s.count > 10 else { return nil }
+            if s.hasSuffix("Z") { return 0 }
+            let tail = s.suffix(6)
+            if let sign = tail.first, sign == "+" || sign == "-" {
+                let parts = tail.dropFirst().split(separator: ":").compactMap { Int($0) }
+                guard parts.count == 2 else { return nil }
+                return (sign == "-" ? -1 : 1) * (parts[0] * 3600 + parts[1] * 60)
+            }
+            guard let zone = r.start_timezone.flatMap({ TimeZone(identifier: $0) }) else { return nil }
+            let n = s.prefix(16).split { !$0.isNumber }.compactMap { Int($0) }
+            guard n.count == 5 else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            return calendar.date(from: DateComponents(
+                year: n[0], month: n[1], day: n[2], hour: n[3], minute: n[4])
+            ).map { zone.secondsFromGMT(for: $0) }
         }
         func day(_ r: CalendarUpdate) -> Substring? {
             guard let s = r.starts_at, s.count >= 10 else { return nil }
@@ -1065,13 +1082,19 @@ extension CalendarUpdate {
             guard !news(first), let a = title(first), let b = title(rows[i]) else { return false }
             return matches(a, b)
         }
-        // The group's first row, reworded at the same timed start.
+        // Its message holds another record at this start.
+        func hasSibling(_ r: CalendarUpdate) -> Bool {
+            rows.contains { $0.id != r.id && $0.message_id == r.message_id && sameStart($0, r) }
+        }
+        // The group's first row, its title joined differently, at the same
+        // timed start.
         func reworded(_ g: [Int], _ i: Int) -> Bool {
             let first = rows[g[0]]
-            guard timedTwin(first, rows[i]), let a = title(first), let b = title(rows[i]) else {
-                return false
-            }
-            return sameWords(a, b)
+            guard timedTwin(first, rows[i]), let a = title(first), let b = title(rows[i]),
+                sameWords(a, b), !hasSibling(first), !hasSibling(rows[i])
+            else { return false }
+            if let x = utcOffset(first), let y = utcOffset(rows[i]) { return x == y }
+            return true
         }
         // A dated row's event: its title and start, or its timed start and
         // its thread or its words, unless a sibling record of its own message

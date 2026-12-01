@@ -2103,6 +2103,20 @@ mod tests {
         assert_eq!(wire["memory"][0]["confidence"], 0.4);
         assert_eq!(wire["memory"][0]["text"], "Runs a small studio.");
     }
+    /// A written PIN or access code restricts whatever it opens. Links and
+    /// plain reference numbers do not, or ordinary receipts would be sealed.
+    #[test]
+    fn the_prompt_restricts_written_access_codes_and_nothing_wider() {
+        for rule in [
+            "such a secret even when what it opens is not an account",
+            "A link is not one only because it works without a login",
+            "a discount code, or a meeting's join code",
+            "Ordinary account/settings links are not access-granting credentials",
+        ] {
+            assert!(SYSTEM.contains(rule), "{rule}");
+        }
+    }
+
     #[test]
     fn credentials_are_not_inferred_from_auth_category() {
         let mut decision = valid();

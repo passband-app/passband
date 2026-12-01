@@ -3,7 +3,8 @@
 //
 //   colour  the full drawing: gradients and frosted flap. The default.
 //   blue    the full drawing in the body's one blue.
-//   mono    four flat tones of the ink.
+//   frost   the full drawing in tints of the ink, frosted flap kept; for screens.
+//   mono    four flat tones of the ink; for print and small sizes.
 //   stamp   a true single-ink cut-out (mark only).
 //
 // Every mark shares one frame: the envelope's box plus MARGIN on each side,
@@ -29,7 +30,7 @@ export const FRAME = {
 const frameBox = `${n(FRAME.x)} ${n(FRAME.y)} ${n(FRAME.w)} ${n(FRAME.h)}`;
 
 export type Surface = "light" | "dark";
-export type Variant = "colour" | "blue" | "mono";
+export type Variant = "colour" | "blue" | "frost" | "mono";
 
 const bluePalette = (s: Surface): FlatPalette => {
   const b = P.BLUE[s];
@@ -43,16 +44,28 @@ const bluePalette = (s: Surface): FlatPalette => {
   };
 };
 
+const frostPalette = (s: Surface): FlatPalette => {
+  const f = P.FROST[s];
+  return {
+    deep: [[0, f.body[0]], [1, f.body[1]]],
+    sun: [[0, f.band[0]], [1, f.band[1]]],
+    bar: f.bars,
+    barOpacity: f.barOpacity,
+    frost: { ice: f.ice, ...f.frost },
+    edge: { color: f.edge.color, width: 5, opacity: f.edge.opacity },
+  };
+};
+
 /** The envelope in a variant, in canvas coordinates. */
 function envelope(v: Variant, s: Surface): { body: string; defs: string } {
   if (v === "mono") return { body: monoMark(P.MONO_TONES[s]), defs: "" };
   // The colour mark is the day drawing on both grounds; it reads on either.
-  return flatEnvelope({ pal: v === "blue" ? bluePalette(s) : undefined });
+  return flatEnvelope({ pal: v === "blue" ? bluePalette(s) : v === "frost" ? frostPalette(s) : undefined });
 }
 
-/** The name's fill: the body's blue ramp for colour and blue, ink for mono. */
+/** The name's fill: the body's blue ramp for colour and blue, ink for frost and mono. */
 function nameFill(v: Variant, s: Surface): { def: string; paint: string } {
-  if (v === "mono") return { def: "", paint: s === "light" ? P.INK : P.INK_ON_DARK };
+  if (v === "mono" || v === "frost") return { def: "", paint: s === "light" ? P.INK : P.INK_ON_DARK };
   const [top, bottom] = P.NAME_RAMP[s];
   return {
     def: `<linearGradient id="nm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>`,

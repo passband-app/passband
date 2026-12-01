@@ -97,3 +97,22 @@ export const BLUE = {
   light: { body: ["#3d8fbd", "#16577a"], band: ["#d6ecf8", "#a9d2ea"], bars: "#16577a", barOpacity: 0.4, ice: "#eef7fc", edge: "#ffffff" },
   dark: { body: ["#3d8fbd", "#1f5d86"], band: ["#cfe9f8", "#94c9e8"], bars: "#0b2a44", barOpacity: 0.42, ice: "#e3f2fa", edge: "#eef7fc" },
 } as const;
+
+/** mark-frost: the full drawing (gradients, frosted flap) in tints of the
+    ink, for screens. Dark is tuned: a lifted body, a pale band, bars in the
+    ground colour, and a pale frosted flap. */
+const inkT = (k: number) => tint(INK, "#ffffff", k);
+const darkT = (k: number) => tint(INK_ON_DARK, DARK_GROUND, k);
+export const FROST = {
+  light: {
+    body: [inkT(0.8), INK], band: [inkT(0.2), inkT(0.34)], bars: INK, barOpacity: 0.42,
+    ice: inkT(0.07), frost: { lo: 0.45, hi: 0.85, max: 0.8 }, edge: { color: "#ffffff", opacity: 0.9 },
+  },
+  dark: {
+    // Tuned to hold at header size on a near-black page: a paler, more opaque
+    // flap (it keys out more of the body) and a little more spread between
+    // body and band.
+    body: [darkT(0.4), darkT(0.2)], band: [darkT(0.95), darkT(0.76)], bars: DARK_GROUND, barOpacity: 0.42,
+    ice: darkT(0.93), frost: { lo: 0.45, hi: 0.85, max: 0.65 }, edge: { color: INK_ON_DARK, opacity: 0.7 },
+  },
+} as const;

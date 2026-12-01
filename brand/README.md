@@ -64,11 +64,14 @@ for another never shifts a layout.
 |---|---|---|
 | **colour** (`mark`, `lockup-*`) | the full drawing: gradients, frosted flap; the name in the body's blue ramp | the default, everywhere colour is available |
 | **blue** (`*-blue`) | the full drawing in the body's one blue, the name in the same ramp | where one hue is wanted but colour is welcome: a blue-only layout, a tinted panel |
-| **mono** (`*-mono`) | four flat tones of the ink (body, band, bars, flap), no gradient or blur; the flap set off by a cut; the name in ink | neutral or printed contexts, anywhere colour would compete |
+| **frost** (`*-frost`) | the monochrome with the soft flap: the full drawing (gradients, frosted blurred flap) in tints of the ink; the name in ink | screens, where a neutral mark is wanted: the site header and footer |
+| **mono** (`*-mono`) | four flat tones of the ink (body, band, bars, flap), no gradient or blur; the flap set off by a cut; the name in ink | print and small sizes, anywhere a filter or blur cannot be relied on |
 | **stamp** (`mark-stamp`) | a true single-ink cut-out in `currentColor`: solid envelope, a flap cut that thins to the corners, solid bars standing in a window, the band as the same ink at 40% | rubber stamps, one-colour print, and inline source (the signup masthead); takes any colour |
 
-Mono ships as a light and a dark file because the dark one is tuned, not a
-re-tint: on dark the body is the darker tone and the flap the palest. The
+Frost and mono ship as a light and a dark file because the dark ones are
+tuned, not re-tints: on dark the body is the darker tone and the flap the
+palest. Frost's dark tones are set to hold at header size (about 28px tall) on
+a near-black page. The
 stamp is `currentColor` with one 40% region; a tint over a ground is the ink
 at that opacity, so it matches on any ground. For screen-free printing, drop
 the 40% region.
@@ -118,11 +121,12 @@ it is unchanged by the split.
 | `svg/icon-small.svg`, `svg/icon-small-dark.svg` | the same without bars | favicons |
 | `svg/mark.svg`, `png/mark-N.png` | the envelope alone, full colour, transparent ground | light and dark surfaces alike |
 | `svg/mark-blue[-on-dark].svg`, `png/mark-blue*` | the blue variant | see Variants |
+| `svg/mark-frost[-on-dark].svg`, `png/mark-frost*` | the frost variant | see Variants |
 | `svg/mark-mono[-on-dark].svg`, `png/mark-mono*` | the mono variant | see Variants |
 | `svg/mark-stamp.svg`, `png/mark-stamp[-white]-N.png` | the stamp, `currentColor` | see Variants |
 | `svg/wordmark[-on-dark].svg` | the name, outlined, in the blue ramp | |
-| `svg/lockup-horizontal[-blue\|-mono][-on-dark].svg` | mark left, name right | headers, the site's nav |
-| `svg/lockup-stacked[-blue\|-mono][-on-dark].svg` | mark over name | splash, about pages, print |
+| `svg/lockup-horizontal[-blue\|-frost\|-mono][-on-dark].svg` | mark left, name right | headers, the site's nav |
+| `svg/lockup-stacked[-blue\|-frost\|-mono][-on-dark].svg` | mark over name | splash, about pages, print |
 | `png/wordmark*`, `png/lockup*` | the above at 512, 1024, 2048 wide | anywhere SVG is not rendered |
 | `motion/*.svg` | the animations, in three dressings | see Motion |
 | `motion/preview.html` | every animation in every dressing, with replay | open from disk |
@@ -226,10 +230,10 @@ copies.
 | `passband-site/mark.svg` | `svg/mark.svg` | the mark on its own |
 | `passband-site/icon-180.png` | `png/icon-square-180.png` | `apple-touch-icon` |
 | `passband-site/icon-512.png` | `png/icon-square-512.png` | link unfurls |
-| `passband-site/lockup.svg` | `svg/lockup-horizontal-mono.svg` | the site header. The site wears the monochrome set |
-| `passband-site/lockup-on-dark.svg` | `svg/lockup-horizontal-mono-on-dark.svg` | the site header on dark; also read by `og/build.sh` |
-| `passband-site/mark-mono.svg` | `svg/mark-mono.svg` | the site footer |
-| `passband-site/mark-mono-on-dark.svg` | `svg/mark-mono-on-dark.svg` | the site footer on dark |
+| `passband-site/lockup.svg` | `svg/lockup-horizontal-frost.svg` | the site header. The site wears the frost set |
+| `passband-site/lockup-on-dark.svg` | `svg/lockup-horizontal-frost-on-dark.svg` | the site header on dark; also read by `og/build.sh` |
+| `passband-site/mark-foot.svg` | `svg/mark-frost.svg` | the site footer |
+| `passband-site/mark-foot-on-dark.svg` | `svg/mark-frost-on-dark.svg` | the site footer on dark |
 | `passband/Passband.icon/` (`--install-app`) | `icon/Passband.icon/` | the app icon, Mac and iOS (replaced whole) |
 | `passband-site/mark.png` (`--install-email`) | `png/mark-512.png` | email. No mail client renders SVG |
 | `passband-site/mark-light.png` (`--install-email`) | `png/mark-512.png` | the name the current invite email uses; the new mark reads on light and dark |

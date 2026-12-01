@@ -49,6 +49,8 @@ const svg: Record<string, string> = {
   "mark.svg": mark(),
   "mark-blue.svg": mark("blue", "light"),
   "mark-blue-on-dark.svg": mark("blue", "dark"),
+  "mark-frost.svg": mark("frost", "light"),
+  "mark-frost-on-dark.svg": mark("frost", "dark"),
   "mark-mono.svg": mark("mono", "light"),
   "mark-mono-on-dark.svg": mark("mono", "dark"),
   "mark-stamp.svg": markStamp(),
@@ -56,7 +58,7 @@ const svg: Record<string, string> = {
   "wordmark-on-dark.svg": wordmark("dark"),
 };
 // Lockups: colour is the default name; blue and mono carry a suffix.
-for (const v of ["colour", "blue", "mono"] as Variant[]) {
+for (const v of ["colour", "blue", "frost", "mono"] as Variant[]) {
   const sfx = v === "colour" ? "" : `-${v}`;
   svg[`lockup-horizontal${sfx}.svg`] = lockupHorizontal(v, "light");
   svg[`lockup-horizontal${sfx}-on-dark.svg`] = lockupHorizontal(v, "dark");

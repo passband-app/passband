@@ -3321,7 +3321,7 @@ export function App() {
 
       <footer className="pb-foot" data-track="footer">
         <div className="pb-foot-grid">
-          <a className="pb-foot-mark" href="/" aria-label="Passband home"><img className="on-dark" src="/mark-mono-on-dark.svg" alt="" width={42} height={28} /><img className="on-light" src="/mark-mono.svg" alt="" width={42} height={28} /></a>
+          <a className="pb-foot-mark" href="/" aria-label="Passband home"><img className="on-dark" src="/mark-foot-on-dark.svg" alt="" width={42} height={28} /><img className="on-light" src="/mark-foot.svg" alt="" width={42} height={28} /></a>
           <nav aria-label="Legal">
             <p>Legal</p>
             <a href="/terms">Terms of Service</a>

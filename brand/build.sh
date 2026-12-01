@@ -122,7 +122,7 @@ height_for() { # file width
 
 for w in 256 512 1024; do
   h=$(height_for mark.svg "$w")
-  for m in mark mark-blue mark-blue-on-dark mark-mono mark-mono-on-dark; do
+  for m in mark mark-blue mark-blue-on-dark mark-frost mark-frost-on-dark mark-mono mark-mono-on-dark; do
     shoot "svg/$m.svg" "png/${m}-${w}.png" "$w" "$h"
   done
   # The stamp is currentColor: ink and white.
@@ -135,7 +135,7 @@ for f in wordmark wordmark-on-dark; do
   done
 done
 for kind in horizontal stacked; do
-  for v in "" -blue -mono; do
+  for v in "" -blue -frost -mono; do
     for g in "" -on-dark; do
       f="lockup-${kind}${v}${g}"
       for w in 512 1024 2048; do
@@ -181,13 +181,14 @@ if [ "$install" -eq 1 ]; then
   # apple-touch-icon and link unfurls want a full-bleed square.
   cp png/icon-square-180.png            "$site/icon-180.png"
   cp png/icon-square-512.png            "$site/icon-512.png"
-  # The site's header lockups. The site wears the monochrome set: the full
-  # colour envelope is a lot at the top of every page.
-  cp svg/lockup-horizontal-mono.svg         "$site/lockup.svg"
-  cp svg/lockup-horizontal-mono-on-dark.svg "$site/lockup-on-dark.svg"
+  # The site's header lockups. The site wears the frost set (the ink
+  # monochrome with the soft flap): the full colour envelope is a lot at the
+  # top of every page.
+  cp svg/lockup-horizontal-frost.svg         "$site/lockup.svg"
+  cp svg/lockup-horizontal-frost-on-dark.svg "$site/lockup-on-dark.svg"
   # The footer's quiet envelope.
-  cp svg/mark-mono.svg                  "$site/mark-mono.svg"
-  cp svg/mark-mono-on-dark.svg          "$site/mark-mono-on-dark.svg"
+  cp svg/mark-frost.svg                 "$site/mark-foot.svg"
+  cp svg/mark-frost-on-dark.svg         "$site/mark-foot-on-dark.svg"
   echo "installed into passband-site/ (re-render the social card: ./brand/og/build.sh)"
   echo "not automatic: the signup masthead's inline mark in crates/squelch-control/src/pages.rs"
 fi

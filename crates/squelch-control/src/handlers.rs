@@ -149,7 +149,7 @@ use crate::seal;
 use crate::sessions::{self, InsertError, Purpose, SessionKind};
 use crate::share;
 use crate::state::ControlState;
-use crate::store::StoreError;
+use crate::store::{GmailStep, StoreError};
 use crate::warden::WardenError;
 
 /// Ceiling on the signup form body. The largest legitimate one is two short
@@ -385,11 +385,21 @@ fn waitlist_url(state: &ControlState) -> Option<String> {
 }
 
 /// `POST /signup` — validate, open a session, and send the user to Google.
-pub async fn signup(State(state): State<ControlState>, body: Bytes) -> Response {
+///
+/// A GMAIL SIGNUP POSTS TWICE. The first, from the form, is validated and
+/// answered with [`pages::google_warning`]; the second, from that page, carries
+/// `warned=1`, is validated again from scratch, and goes on to Google. `warned`
+/// is not a security check. Outlook goes straight through.
+pub async fn signup(
+    State(state): State<ControlState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let config = state.config();
     let raw_label = field(&body, "label");
     let raw_invite = field(&body, "invite");
     let raw_provider = field(&body, "provider");
+    let warned = field(&body, "warned") == "1";
 
     // The form is re-rendered on every refusal with both fields echoed, so a
     // person fixes one thing rather than retyping everything. The waitlist link
@@ -437,18 +447,38 @@ pub async fn signup(State(state): State<ControlState>, body: Bytes) -> Response 
         return reject(INVITE_REFUSED, shown);
     }
     let code_hash = invites::hash(&raw_invite);
-    match state
-        .store()
-        .find_available_invite(&code_hash, chrono::Utc::now())
-        .await
+    let find = async || {
+        state
+            .store()
+            .find_available_invite(&code_hash, chrono::Utc::now())
+            .await
+    };
+    let mut found = find().await;
+    // THE HOLD MAY BE THIS BROWSER'S OWN: somebody went to the provider, came
+    // Back to read the steps again, and pressed the button a second time. Their
+    // earlier attempt is dropped, its code is handed back, and the gate is
+    // asked once more. Only for the code that attempt holds: a wrong one typed
+    // in another tab must not end a signup that is going fine.
+    if let (Ok(None), Some(claim)) = (&found, flow_claim(&state, &headers))
+        && matches!(
+            state
+                .store()
+                .invite_held_by(&code_hash, &sessions::fingerprint(&claim.sid))
+                .await,
+            Ok(true)
+        )
+        && abandon_signup(&state, &claim.sid, None).await
     {
-        Ok(Some(_)) => {}
+        found = find().await;
+    }
+    let found_id = match found {
+        Ok(Some(id)) => id,
         Ok(None) => return reject(INVITE_REFUSED, shown),
         Err(e) => {
             tracing::error!(error = %e, "invite lookup failed");
             return reject("Something went wrong on our side. Please try again.", shown);
         }
-    }
+    };
 
     if let Some(label) = shown {
         // Two authorities on whether a typed label is free, and both are asked: this
@@ -481,6 +511,18 @@ pub async fn signup(State(state): State<ControlState>, body: Bytes) -> Response 
                 );
             }
         }
+    }
+
+    // Everything that can be checked without holding anything has passed, so
+    // nobody reads the steps only to be told their code is no good.
+    if provider == Provider::Google && !warned {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_shown(found_id, chrono::Utc::now())
+                .await,
+        );
+        return pages::google_warning(shown, &raw_invite);
     }
 
     let (sid, csrf_state) = match (random_token(), random_token()) {
@@ -560,6 +602,15 @@ pub async fn signup(State(state): State<ControlState>, body: Bytes) -> Response 
         iat: chrono::Utc::now().timestamp(),
     };
     let cookie_value = cookie::sign(&config.cookie_key, &claim);
+
+    if provider == Provider::Google {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::SentToGoogle)
+                .await,
+        );
+    }
 
     // PRIVACY: the label and a count. Never the session id or the state.
     tracing::info!(label = %label, sessions = state.live_sessions(), "signup started");
@@ -1451,6 +1502,12 @@ pub async fn oauth_callback(
     // a broken signup.
     if let Some(error) = param(query, "error") {
         tracing::info!(oauth_error = %sanitize_error(&error), "consent not granted");
+        // Their code is handed back now, because the cookie that could do it
+        // on a retry is cleared below. Only for the attempt this answer is for:
+        // `state` has to match, so a crafted link releases nothing.
+        if let Some(claim) = flow_claim(&state, &headers) {
+            abandon_signup(&state, &claim.sid, Some(&returned_state)).await;
+        }
         return done(pages::problem(
             StatusCode::OK,
             "Google access was not granted",
@@ -1646,6 +1703,15 @@ pub async fn oauth_callback(
             return done(refused_session_for(&state, voice));
         }
     };
+
+    if provider == Provider::Google {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::Approved)
+                .await,
+        );
+    }
 
     // ---- from here on, the irreversible half ----
 
@@ -2180,6 +2246,16 @@ pub async fn oauth_callback(
             );
         }
     }
+
+    log_gmail_count(match provider {
+        Provider::Google => {
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::SignedUp)
+                .await
+        }
+        Provider::Microsoft => state.store().record_gmail_to_outlook(invite_id).await,
+    });
 
     tracing::info!(label = %label, "tenant provisioned");
     state.alert(alert::signup_provisioned(&label));
@@ -3464,6 +3540,41 @@ async fn release_invite(state: &ControlState, invite_id: i64, holder: &str) {
         Ok(false) => tracing::warn!("the invite hold was already gone"),
         Err(e) => tracing::error!(error = %e, "releasing the invite hold failed"),
     }
+}
+
+/// The Gmail step counts are for the admin page, so a write that failed is
+/// logged and never costs anybody their signup.
+fn log_gmail_count(result: Result<(), StoreError>) {
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "a gmail signup step was not counted");
+    }
+}
+
+/// Drop a signup still waiting on its provider and hand its invite back.
+/// Returns whether there was one. `returned_state`, when given, has to be that
+/// session's own.
+///
+/// WINNING THE TAKE IS WHAT ALLOWS THE RELEASE. The callback takes the same
+/// one-shot session before it provisions anything, so a signup already being
+/// finished is not in the table, and its hold stays where it is: one code can
+/// still only make one mailbox. Any other kind of session is left alone.
+async fn abandon_signup(state: &ControlState, sid: &str, returned_state: Option<&str>) -> bool {
+    let now = Instant::now();
+    // One lock for the look and the take, dropped before the await below.
+    let taken = {
+        let mut sessions = state.sessions();
+        let ours = sessions.peek(sid, now).is_some_and(|s| {
+            matches!(s.kind, SessionKind::Signup { .. })
+                && returned_state
+                    .is_none_or(|r| squelch_httpauth::ct_eq(r.as_bytes(), s.state.as_bytes()))
+        });
+        if ours { sessions.take(sid, now) } else { None }
+    };
+    let Some(invite_id) = taken.and_then(|s| s.kind.invite_id()) else {
+        return false;
+    };
+    release_invite(state, invite_id, &sessions::fingerprint(sid)).await;
+    true
 }
 
 /// Shout about virtual keys minted for a signup that then failed before its

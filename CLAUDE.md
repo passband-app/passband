@@ -103,8 +103,8 @@ This covers every demo and screenshot of the product: the site, emails, READMEs,
 app store listings, social cards and fixtures made to be shown. A sender with no
 icon makes the app look unfinished.
 
-- **Companies get a small logo.** Only invented companies, and never a real
-  company's logo or a close copy of one.
+- **Companies get a small logo.** Use invented companies, like the landing
+  page's, and never a real company's own logo.
 - **People are a mix.** Some have real-looking photos and some have initials,
   as in a real inbox. Never all initials.
 - **Photos need permission.** Use a generated face or a photo licensed for this

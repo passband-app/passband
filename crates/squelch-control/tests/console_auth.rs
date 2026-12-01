@@ -861,7 +861,10 @@ async fn the_signup_surface_is_unchanged() {
     let (status, headers, body) = h
         .post_form(
             "/signup",
-            format!("label=newtenant&invite={}", urlencode(&h.invite_code)),
+            format!(
+                "label=newtenant&invite={}&warned=1",
+                urlencode(&h.invite_code)
+            ),
         )
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");

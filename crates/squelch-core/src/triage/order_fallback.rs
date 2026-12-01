@@ -54,6 +54,39 @@ pub fn key(scope: &str, order_key: &str) -> String {
     format!("{KEY_PREFIX}{scope}:{order_key}")
 }
 
+/// The order half of a row key [`key`] minted.
+pub fn order_of(row_key: &str) -> Option<&str> {
+    row_key
+        .strip_prefix(KEY_PREFIX)?
+        .rsplit_once(':')
+        .map(|(_, order)| order)
+}
+
+/// Is this order key long enough to be looked for in ANOTHER sender's mail?
+/// A store that numbers its orders from 1000 shares its four-digit numbers
+/// with every other one, so those stay with the sender that printed them.
+pub fn distinctive(order_key: &str) -> bool {
+    usable(order_key) && order_key.chars().count() >= 5
+}
+
+/// Do two store names name one store? They are equal as merchant keys, or one
+/// is the other's leading words: "Acme" and "Acme Systems", never "Acme" and
+/// "Acmeville". Only ever asked about two mails that print one
+/// [`distinctive`] order number; a name alone never joins anything.
+pub fn same_store(a: &str, b: &str) -> bool {
+    use super::order_link::merchant_key;
+    let (x, y) = (merchant_key(a), merchant_key(b));
+    if x.is_empty() || y.is_empty() {
+        return false;
+    }
+    if x == y {
+        return true;
+    }
+    let (a, b): (Vec<_>, Vec<_>) = (chunks(a).collect(), chunks(b).collect());
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short.iter().map(|w| w.chars().count()).sum::<usize>() >= 4 && long.starts_with(&short)
+}
+
 /// Can this order key identify an order? Four characters at least, one of
 /// them a digit: "A1" or "ORDER" is not a purchase.
 pub fn usable(order_key: &str) -> bool {
@@ -121,6 +154,36 @@ mod tests {
         assert_eq!(k, "order:example.com:4600000017");
         assert!(is_key(&k));
         assert!(!is_key("ebay:1:2"));
+    }
+
+    #[test]
+    fn an_order_key_reads_back_out_of_its_row_key() {
+        let k = key("store+111111@t.shopifyemail.com", "AC26000017");
+        assert_eq!(order_of(&k), Some("AC26000017"));
+        assert_eq!(order_of("ebay:1:2"), None);
+        assert_eq!(order_of("1Z999AA10123456784"), None);
+    }
+
+    #[test]
+    fn one_store_by_its_leading_words() {
+        assert!(same_store("Acme", "Acme Systems"));
+        assert!(same_store("ACME SYSTEMS", "acme"));
+        assert!(same_store("Acme-Systems", "AcmeSystems"));
+        assert!(!same_store("Acme", "Acmeville"), "not inside a word");
+        assert!(
+            !same_store("Systems", "Acme Systems"),
+            "not a trailing word"
+        );
+        assert!(!same_store("Acme Audio", "Acme Systems"));
+        assert!(!same_store("The", "The Pillow Shop"), "too short to say");
+        assert!(!same_store("", "Acme") && !same_store("!", "?"));
+    }
+
+    #[test]
+    fn a_four_digit_order_is_not_distinctive() {
+        assert!(!distinctive("1001"));
+        assert!(distinctive("50019"));
+        assert!(!distinctive("ORDER"));
     }
 
     #[test]

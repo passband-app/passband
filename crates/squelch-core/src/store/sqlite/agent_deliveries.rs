@@ -667,7 +667,31 @@ fn project_keys(
     Ok(boxes.len())
 }
 
-/// Rebuild the rows keyed by `affected` from every retained decision.
+/// A carded tracked or boxed record, as the order cards of ANOTHER sender
+/// scope see it (`rebuild`).
+struct Cover {
+    /// Its own scope's key for the order.
+    key: String,
+    message: i64,
+    /// The order number as the model wrote it.
+    raw: String,
+    names: Vec<String>,
+}
+
+/// What one mail calls its store: the merchant the model read in it, and its
+/// sender's display name. Laundered, so a carrier or a store platform is
+/// never a store.
+fn store_names(merchant: Option<&str>, from_name: Option<&str>) -> Vec<String> {
+    [merchant, from_name]
+        .into_iter()
+        .filter_map(crate::triage::order_link::sanitize_merchant)
+        .collect()
+}
+
+/// Rebuild the rows keyed by `affected` from every retained decision, and
+/// with each order row the same order's row under every other sender scope:
+/// a tracked package can cover either ([`order_fallback::same_store`]), so a
+/// change to it must reach both.
 fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -> Result<()> {
     use crate::triage::order_link::{
         sanitize_agent_item_name, sanitize_merchant, sanitize_order_refs,
@@ -697,15 +721,46 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let decisions = decisions
+        .into_iter()
+        .map(
+            |(message, encoded, received, subject, (from, auth, body, html), from_name)| {
+                let decision: MessageDecision =
+                    serde_json::from_str(&encoded).map_err(|e| CoreError::Other(e.into()))?;
+                let ctx = mail_context(&decision, &from, auth, body, html);
+                Ok((message, decision, ctx, received, subject, from_name))
+            },
+        )
+        .collect::<Result<Vec<_>>>()?;
+    let mut widened = affected.clone();
+    let orders: BTreeSet<&str> = affected
+        .iter()
+        .filter_map(|key| order_fallback::order_of(key))
+        .filter(|order| order_fallback::distinctive(order))
+        .collect();
+    if !orders.is_empty() {
+        for (_, decision, ctx, ..) in &decisions {
+            widened.extend(
+                decision_keys(decision, ctx)
+                    .flat_map(|keys| keys.orders)
+                    .map(|(key, _)| key)
+                    .filter(|key| {
+                        order_fallback::order_of(key).is_some_and(|order| orders.contains(order))
+                    }),
+            );
+        }
+    }
+    let affected = &widened;
     let mut proposals = Vec::new();
+    // Order number -> the carded tracked records naming it, whoever sent them.
+    let mut covers: HashMap<String, Vec<Cover>> = HashMap::new();
+    // Order row key -> what its own mail calls the store.
+    let mut card_names: HashMap<String, Vec<String>> = HashMap::new();
     // Order keys in `affected` -> (message, order number) of every tracked or
     // boxed record that names the order and makes a card of its own.
     let mut covered_by: HashMap<String, Vec<(i64, String)>> = HashMap::new();
     let mut tokens: HashMap<i64, Vec<String>> = HashMap::new();
-    for (message, encoded, received, subject, (from, auth, body, html), from_name) in decisions {
-        let decision: MessageDecision =
-            serde_json::from_str(&encoded).map_err(|e| CoreError::Other(e.into()))?;
-        let ctx = mail_context(&decision, &from, auth, body, html);
+    for (message, decision, ctx, received, subject, from_name) in decisions {
         let package = ctx.package.as_ref();
         for record in decision.records {
             let RecordProposal::Delivery {
@@ -773,8 +828,24 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
                             .entry(key.clone())
                             .or_default()
                             .push((message, raw.clone()));
+                        if let Some(order) = order_fallback::order_of(key)
+                            && order_fallback::distinctive(order)
+                        {
+                            covers.entry(order.to_string()).or_default().push(Cover {
+                                key: key.clone(),
+                                message,
+                                raw: raw.clone(),
+                                names: store_names(merchant.as_deref(), from_name.as_deref()),
+                            });
+                        }
                     }
                 }
+            }
+            if by_order {
+                card_names
+                    .entry(number.clone())
+                    .or_default()
+                    .extend(store_names(merchant.as_deref(), from_name.as_deref()));
             }
             if affected.contains(&number) {
                 // The store is the seller of a package its own mail tracks
@@ -834,10 +905,31 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
         // An order card steps aside once a tracked or boxed package of the
         // same sender names its order, in mail that prints it: that package
         // is the order's card now, and two would be one purchase twice.
+        //
+        // Another authenticated sender's package counts too, when the order
+        // number is distinctive and both mails name one store: a shop whose
+        // platform confirms the order often ships it from its own domain.
+        let names = card_names.get(number).map_or(&[][..], Vec::as_slice);
+        let elsewhere = order_fallback::order_of(number)
+            .and_then(|order| covers.get(order))
+            .into_iter()
+            .flatten()
+            .filter(|c| {
+                c.key != *number
+                    && c.names
+                        .iter()
+                        .any(|a| names.iter().any(|b| order_fallback::same_store(a, b)))
+            })
+            .map(|c| (c.message, &c.raw));
+        let same_sender = covered_by
+            .get(number)
+            .into_iter()
+            .flatten()
+            .map(|(message, raw)| (*message, raw));
         let mut covered = false;
-        for (message, raw) in covered_by.get(number).into_iter().flatten() {
+        for (message, raw) in same_sender.chain(elsewhere) {
             if order_fallback::mail_prints(
-                message_tokens(conn, account, *message, &mut tokens)?,
+                message_tokens(conn, account, message, &mut tokens)?,
                 raw,
             ) {
                 covered = true;
@@ -2788,6 +2880,127 @@ mod tests {
             numbers.iter().any(|n| n == SHOP_KEY),
             "retracting the covering record alone brings the order back: {numbers:?}"
         );
+    }
+
+    /// TWO SENDERS, ONE STORE. The store's platform confirms the order and the
+    /// store ships it from its own domain, under a shorter name. The tracked
+    /// package is the order's card in whichever order the mail is decided, and
+    /// the order comes back when the package's record is retracted.
+    #[test]
+    fn a_platforms_order_card_steps_aside_for_the_stores_own_package() {
+        const NUMBER: &str = "1Z999AA10123456784";
+        const ORDER_ROW: &str = "order:store+111111@t.shopifyemail.com:AC26000017";
+        let ordered = trackless("ordered", None, "Headset", &["AC26000017"]);
+        let shipped = named(
+            NUMBER,
+            "shipped",
+            Some("Headset"),
+            Some("Acme"),
+            &["AC26000017"],
+        );
+        for confirmation_first in [true, false] {
+            let store = fixture();
+            add_store_mail(
+                &store,
+                20,
+                "store+111111@t.shopifyemail.com",
+                "Acme Systems",
+                "Order AC26000017 confirmed",
+                3,
+            );
+            add_store_mail(
+                &store,
+                21,
+                "webstore@acme.example.com",
+                "Webstore",
+                "A shipment from order AC26000017 is on the way",
+                1,
+            );
+            let mut steps = [(20, &ordered), (21, &shipped)];
+            if !confirmation_first {
+                steps.reverse();
+            }
+            for (id, decision) in steps {
+                write(&store, id, None, decision);
+            }
+            let numbers = |store: &SqliteStore| -> Vec<String> {
+                rail(store).into_iter().map(|r| r.tracking_number).collect()
+            };
+            assert_eq!(numbers(&store), [NUMBER], "{confirmation_first}");
+            write(&store, 21, Some(&shipped), &MessageDecision::default());
+            assert_eq!(numbers(&store), [ORDER_ROW], "retracted");
+        }
+    }
+
+    /// What does NOT carry across senders: a different store, a four-digit
+    /// order number, an order the package's mail does not print, and a package
+    /// mail that did not authenticate.
+    #[test]
+    fn another_senders_package_needs_the_store_and_a_printed_distinctive_order() {
+        let cases = [
+            (
+                "another store",
+                "AC26000017",
+                "Blue Audio",
+                "AC26000017",
+                true,
+                2,
+            ),
+            ("a short order", "1001", "Acme", "1001", true, 2),
+            ("not printed", "AC26000017", "Acme", "AC260000179", true, 2),
+            (
+                "unauthenticated",
+                "AC26000017",
+                "Acme",
+                "AC26000017",
+                false,
+                2,
+            ),
+            ("the control", "AC26000017", "Acme", "AC26000017", true, 1),
+        ];
+        for (what, order, merchant, printed, auth, cards) in cases {
+            let store = fixture();
+            add_store_mail(
+                &store,
+                20,
+                "store+111111@t.shopifyemail.com",
+                "Acme Systems",
+                &format!("Order {order} confirmed"),
+                3,
+            );
+            add_store_mail(
+                &store,
+                21,
+                "webstore@acme.example.com",
+                "Webstore",
+                &format!("Order {printed} shipped"),
+                1,
+            );
+            store
+                .lock()
+                .unwrap()
+                .execute("UPDATE messages SET auth_pass=?1 WHERE id=21", [auth])
+                .unwrap();
+            write(
+                &store,
+                20,
+                None,
+                &trackless("ordered", None, "Headset", &[order]),
+            );
+            write(
+                &store,
+                21,
+                None,
+                &named(
+                    "1Z999AA10123456784",
+                    "shipped",
+                    Some("Headset"),
+                    Some(merchant),
+                    &[order],
+                ),
+            );
+            assert_eq!(rail(&store).len(), cards, "{what}");
+        }
     }
 
     /// Amazon's Ordered mail has no tracker link, so it now opens an order

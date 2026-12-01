@@ -27,6 +27,8 @@ struct SenderIdentityTests {
         namesStayCorrect()
         notificationsNeverShowAnAddress()
         aliasedBrandsAskForTheirRealLogo()
+        onlyAnAnswerIsAVerdict()
+        oldFailuresAreForgotten()
 
         if failures > 0 {
             print("FAILED: \(failures) of \(checks) checks")
@@ -258,6 +260,43 @@ struct SenderIdentityTests {
         expect(
             SenderID.faviconURL("stripe.com")?.absoluteString
                 == "https://icons.duckduckgo.com/ip3/stripe.com.ico", "an unaliased domain is unchanged")
+    }
+
+    static func onlyAnAnswerIsAVerdict() {
+        expect(FaviconCache.answer(status: 200, usable: true) == .ok, "an icon is ok")
+        expect(FaviconCache.answer(status: 200, usable: false) == .failed, "a blank is no icon")
+        expect(FaviconCache.answer(status: 404, usable: true) == .failed, "a 404's placeholder is no icon")
+        for status in [403, 429, 500, 503] {
+            expect(
+                FaviconCache.answer(status: status, usable: false) == nil,
+                "\(status) says nothing about the domain")
+        }
+    }
+
+    /// A "failed" may have been a timeout, so it must not hide a logo; a real
+    /// "none" has to survive a relaunch, for a week.
+    static func oldFailuresAreForgotten() {
+        let suite = "passband.tests.favicons.\(ProcessInfo.processInfo.processIdentifier)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        defaults.set(
+            [
+                "good.example": "ok", "bare.example": "failed",
+                "timed-out.example": ["v": "failed", "t": now.timeIntervalSince1970],
+            ] as [String: Any], forKey: FaviconCache.key)
+
+        let cache = FaviconCache(defaults: defaults)
+        expect(cache.verdict("good.example") == .ok, "a loaded icon is still ok")
+        expect(cache.verdict("bare.example") == nil, "a bare failure is asked again")
+        expect(cache.verdict("timed-out.example") == nil, "a timestamped failure is asked again")
+
+        cache.record("none.example", .failed, now: now)
+        let relaunched = FaviconCache(defaults: defaults)
+        expect(relaunched.verdict("none.example", now: now) == .failed, "no icon survives a relaunch")
+        expect(
+            relaunched.verdict("none.example", now: now.addingTimeInterval(8 * 86400)) == nil,
+            "and is asked again after a week")
     }
 
     static func expect(_ ok: Bool, _ label: String) {

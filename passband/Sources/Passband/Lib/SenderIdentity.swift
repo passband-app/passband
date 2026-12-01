@@ -554,15 +554,21 @@ enum SenderID {
 // MARK: - favicon verdict cache
 
 /// Per-domain verdict, persisted in UserDefaults. "ok" = the image loaded;
-/// "failed" = error / blank / tiny.
+/// "none" = the icon service answered and has no usable icon.
 ///
-/// A FAILURE IS NOT PERMANENT: one fetch cannot tell "this domain has no icon"
-/// from an offline moment or a rate-limit, so failures carry their timestamp
-/// and are retried after `failedRetry`.
+/// NO ANSWER IS NOT A VERDICT: a timeout, an offline moment or a rate-limit
+/// says nothing about the domain, so it is never recorded (`answer`). Recorded,
+/// one slow launch takes every logo off the board for a week. A real "none" is
+/// not permanent either: it carries its timestamp and is asked again after
+/// `failedRetry`.
 @MainActor
 final class FaviconCache {
     static let shared = FaviconCache()
-    private static let key = "passband.favicons"
+    static let key = "passband.favicons"
+    /// The stored form of a failure. Not "failed", which is what builds that
+    /// recorded timeouts as failures wrote: see `init`.
+    private static let storedNone = "none"
+    private let defaults: UserDefaults
     /// How long a failure is trusted before the domain is worth another attempt.
     private static let failedRetry: TimeInterval = 7 * 24 * 60 * 60
 
@@ -575,19 +581,32 @@ final class FaviconCache {
 
     private var mem: [String: Entry] = [:]
 
-    private init() {
-        guard let raw = UserDefaults.standard.dictionary(forKey: Self.key) else { return }
+    /// `defaults` is settable for the suite.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        guard let raw = defaults.dictionary(forKey: Self.key) else { return }
         for (domain, value) in raw {
             if let s = value as? String, s == Verdict.ok.rawValue {
                 mem[domain] = .ok
             } else if let dict = value as? [String: Any],
-                dict["v"] as? String == Verdict.failed.rawValue,
+                dict["v"] as? String == Self.storedNone,
                 let t = dict["t"] as? Double
             {
                 mem[domain] = .failed(at: Date(timeIntervalSince1970: t))
             }
-            // A bare "failed" carries no timestamp, so there is no honest way
-            // to age it: drop it, retry the domain once, re-record it properly.
+            // Any "failed", bare or timestamped, may be a timeout, and nothing
+            // in it says which: drop it and ask about the domain again.
+        }
+    }
+
+    /// What an HTTP answer says about a domain, or nil when it says nothing
+    /// (rate-limited, the service erroring) and is worth asking again.
+    /// `usable`: the body decoded to a real image, not the blank fallback.
+    nonisolated static func answer(status: Int, usable: Bool) -> Verdict? {
+        switch status {
+        case 200: usable ? .ok : .failed
+        case 404, 410: .failed
+        default: nil
         }
     }
 
@@ -620,10 +639,10 @@ final class FaviconCache {
             case .ok:
                 out[domain] = Verdict.ok.rawValue
             case .failed(let at):
-                out[domain] = ["v": Verdict.failed.rawValue, "t": at.timeIntervalSince1970]
+                out[domain] = ["v": Self.storedNone, "t": at.timeIntervalSince1970]
             }
         }
-        UserDefaults.standard.set(out, forKey: Self.key)
+        defaults.set(out, forKey: Self.key)
     }
 }
 

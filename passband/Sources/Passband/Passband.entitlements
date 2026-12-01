@@ -8,5 +8,10 @@
 	<false/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Contacts' photos beside their mail (Lib/ContactPhotoLookup.swift). The
+	     hardened runtime refuses Contacts without this, whatever the user
+	     answers. -->
+	<key>com.apple.security.personal-information.addressbook</key>
+	<true/>
 </dict>
 </plist>

@@ -69,6 +69,7 @@ targets:
       - sdk: WebKit.framework
       - sdk: Security.framework
       - sdk: UserNotifications.framework
+      - sdk: Contacts.framework
       # Open at login (Sources/Passband/Lib/LoginItem.swift).
       - sdk: ServiceManagement.framework
       # The attachment preview IS the system's Quick Look panel; see
@@ -228,6 +229,7 @@ targets:
       - sdk: WebKit.framework
       - sdk: Security.framework
       - sdk: UserNotifications.framework
+      - sdk: Contacts.framework
       # Embeds the extension in the app bundle; without this the target builds
       # and ships nowhere, and every push stays generic.
       - target: PassbandiOSNotify
@@ -257,6 +259,8 @@ targets:
       # subject; the helper lives here.
       - path: Sources/Passband/Model/SubjectText.swift
       - path: Sources/Passband/Lib/SenderIdentity.swift
+      # Whose photo a sender wears, so a banner and a row agree.
+      - path: Sources/Passband/Lib/ContactPhotoLookup.swift
       # The word for a piece of auth mail. A sealed event routes to an
       # auth-shaped banner here exactly as it does in the app (docs/NOTIFY.md
       # §11.6), and the label is what it leads with — so AuthCopy.label lives in
@@ -294,6 +298,7 @@ targets:
     dependencies:
       - sdk: Security.framework
       - sdk: UserNotifications.framework
+      - sdk: Contacts.framework
 
 schemes:
   Passband:

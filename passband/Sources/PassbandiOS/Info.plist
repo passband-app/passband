@@ -16,6 +16,8 @@
 	<string>Passband</string>
 	<key>CFBundleDisplayName</key>
 	<string>Passband</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Passband shows your contacts' photos next to their email. Contacts stay on this device.</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

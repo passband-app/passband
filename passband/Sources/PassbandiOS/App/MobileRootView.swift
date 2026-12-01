@@ -958,6 +958,10 @@ private struct WhatsNewAsker: View {
             .allowsHitTesting(false)
             .onChange(of: store.lastRefresh) { old, new in
                 if old == nil, new != nil { ask() }
+                // After the notes, which keep the moment when they are up.
+                if new != nil {
+                    ContactPhotos.shared.start(mayAsk: bareSitrep && !store.whatsNew.active)
+                }
             }
             .onChange(of: bareSitrep) { _, bare in
                 if bare, store.lastRefresh != nil { ask() }

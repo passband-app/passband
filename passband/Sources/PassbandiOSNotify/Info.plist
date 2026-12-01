@@ -17,6 +17,8 @@
 	     notification service extension. Same word as the app. -->
 	<key>CFBundleDisplayName</key>
 	<string>Passband</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Passband shows your contacts' photos next to their email. Contacts stay on this device.</string>
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>

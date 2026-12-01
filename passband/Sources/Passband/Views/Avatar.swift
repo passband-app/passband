@@ -1,6 +1,8 @@
-// Small circular sender avatar. Human senders get initials over a deterministic
-// theme-aware background derived from the sender string — local only, never a
-// network fetch, because a remote avatar leaks the human correspondent graph.
+// Small circular sender avatar. Somebody in the user's own Contacts wears their
+// photo from there (`ContactPhotos`). Other people get initials over a
+// deterministic theme-aware background derived from the sender string. Both are
+// local, never a network fetch, because a remote avatar leaks the human
+// correspondent graph.
 // Service and company senders (no-reply@, order-update@, "Acme Support") get
 // the domain favicon, fetched once per domain, or initials when there is none.
 
@@ -26,6 +28,26 @@ struct Avatar: View {
     /// draws the last one's logo.
     @State private var favicon: (domain: String, image: PlatformImage)?
 
+    /// The contact photo WITH its sender and the index it came from, for the
+    /// same reason, and so an edit in Contacts retires it.
+    @State private var photo: (key: PhotoKey, image: PlatformImage)?
+
+    private struct PhotoKey: Hashable {
+        let sender: String
+        let generation: Int
+    }
+
+    private var photoKey: PhotoKey {
+        PhotoKey(sender: sender, generation: ContactPhotos.shared.generation)
+    }
+
+    /// An override names a domain, not a person, so it never wears a face.
+    private var contactPhoto: PlatformImage? {
+        guard domainOverride == nil, ContactPhotos.shared.card(for: sender) != nil else { return nil }
+        if let photo, photo.key == photoKey { return photo.image }
+        return ContactPhotos.shared.cached(sender)
+    }
+
     private var resolved: SenderID.Resolved { SenderCache.resolved(sender) }
     private var domain: String? { domainOverride ?? resolved.faviconDomain }
 
@@ -41,7 +63,14 @@ struct Avatar: View {
 
     var body: some View {
         Group {
-            if let favicon = image {
+            if let contactPhoto {
+                Image(platformImage: contactPhoto)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else if let favicon = image {
                 Image(platformImage: favicon)
                     .resizable()
                     .interpolation(.high)
@@ -59,6 +88,11 @@ struct Avatar: View {
         }
         .help(sender)
         .task(id: domain) { await loadFavicon() }
+        .task(id: photoKey) {
+            let key = photoKey
+            guard domainOverride == nil, let image = await ContactPhotos.shared.load(sender) else { return }
+            if !Task.isCancelled { photo = (key, image) }
+        }
     }
 
     private var initialsAvatar: some View {

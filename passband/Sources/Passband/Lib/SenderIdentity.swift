@@ -1,4 +1,6 @@
-// Sender avatars + display names — deterministic and initials-based by default.
+// Sender avatars + display names: deterministic, and initials unless the sender
+// has something better. Somebody in the user's own Contacts wears their photo
+// from there (`ContactPhotoLookup`), which is read on the device.
 //
 // PRIVACY: human correspondents are NEVER resolved over the network (no
 // Gravatar, no favicon) — the human correspondent graph must not leave the
@@ -81,6 +83,8 @@ enum SenderID {
     /// (hover, selection, poll) and the derivation is pure, so `SenderCache`
     /// memoizes this by raw sender string.
     struct Resolved: Sendable {
+        /// Bare and lowercased (`address`).
+        var address: String
         var displayName: String
         var initials: String
         var slot: Int
@@ -89,6 +93,7 @@ enum SenderID {
 
     static func resolve(_ sender: String) -> Resolved {
         Resolved(
+            address: address(sender),
             displayName: displayName(sender),
             initials: initials(sender),
             slot: slot(sender),

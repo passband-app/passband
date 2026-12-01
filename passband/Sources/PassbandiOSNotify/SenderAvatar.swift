@@ -157,8 +157,9 @@ enum SenderAvatar {
         var request = URLRequest(url: url)
         request.setValue("", forHTTPHeaderField: "Referer")
         guard let (data, response) = try? await session.data(for: request),
-            let status = (response as? HTTPURLResponse)?.statusCode
-        else { return nil }  // No answer (offline, timed out): not a miss.
+            let status = (response as? HTTPURLResponse)?.statusCode,
+            SenderID.isIconVerdict(status: status)
+        else { return nil }  // No answer (offline, timed out, rate-limited): not a miss.
         guard status == 200, let image = UIImage(data: data),
             image.size.width > 1, image.size.height > 1
         else {

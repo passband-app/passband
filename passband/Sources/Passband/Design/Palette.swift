@@ -50,15 +50,15 @@ enum Palette {
 
     /// The ground the Mac sitrep's mail sits on. In light, between the window
     /// backdrop and a glass card: a card's own value reads as white at the size
-    /// of a page. Nearly opaque, so it is one colour down the page where the
-    /// backdrop is not. Nothing in dark: the backdrop is the page there.
+    /// of a page. A THIN wash, so the wallpaper still comes through it.
+    /// Nothing in dark: the backdrop is the page there.
     static let pageGround = Color(
-        light: Color(hex: 0xE0E8F2).opacity(0.85), dark: .clear)
+        light: Color.white.opacity(0.18), dark: .clear)
 
     /// The tint over the sidebar material: passband blue by day, smoked steel
     /// by night.
     static let sidebar = Color(
-        light: Color(hex: 0x2B7FD4).opacity(0.05), dark: Color(hex: 0x7D9AB2).opacity(0.10))
+        light: Color(hex: 0x2B7FD4).opacity(0.05), dark: Color(hex: 0x567CA9).opacity(0.14))
 
     /// The For-your-eyes count on the Mac: at night, the icon's peach, and
     /// nothing else wears it. By day it is a count like any other.

@@ -139,8 +139,11 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 .pb-top { position: absolute; inset: 0 0 auto; display: flex; align-items: center;
   justify-content: space-between; padding: 1.4rem var(--gutter); z-index: 2; }
 .pb-brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; }
-.pb-brand img { width: 42px; height: auto; }
-.pb-brand span { font-family: var(--serif); font-size: 1.5rem; font-weight: 500; letter-spacing: -0.005em; }
+.pb-brand img { height: 28px; width: auto; }
+/* Two files per logo, one drawn for each ground. */
+:is(.pb-brand, .pb-foot-mark) .on-light { display: none; }
+[data-theme="light"] :is(.pb-brand, .pb-foot-mark) .on-light { display: block; }
+[data-theme="light"] :is(.pb-brand, .pb-foot-mark) .on-dark { display: none; }
 .pb-nav { display: flex; gap: 1.4rem; font-size: 0.9rem; }
 .pb-nav a, .pb-foot a { color: var(--faint); text-decoration: none; transition: color 0.2s; }
 .pb-nav a:hover, .pb-foot a:hover { color: var(--ink); }
@@ -604,8 +607,8 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 .pb-foot { padding: clamp(3rem, 7vw, 4.5rem) var(--gutter) 2.25rem; border-top: 1px solid var(--hair); }
 .pb-foot-grid, .pb-foot-legal { max-width: 84rem; margin-inline: auto; }
 .pb-foot-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3rem; }
-.pb-foot-mark { width: fit-content; align-self: start; opacity: 0.35; filter: grayscale(1); transition: opacity 0.2s; }
-.pb-foot-mark:hover { opacity: 0.6; }
+.pb-foot-mark { width: fit-content; align-self: start; opacity: 0.5; transition: opacity 0.2s; }
+.pb-foot-mark:hover { opacity: 0.8; }
 .pb-foot-mark img { display: block; width: 3.5rem; height: auto; }
 .pb-foot nav { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .pb-foot nav p { margin: 0 0 0.75rem; color: var(--faintest); font-size: 0.95rem; }
@@ -2814,7 +2817,6 @@ const LIGHT_CSS = `
   [data-theme="light"] .pb-scrim { background:
     linear-gradient(180deg, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.3) 26%, rgba(255,255,255,0) 36%); }
 }
-[data-theme="light"] .pb-brand img { filter: none; }
 
 /* THE BUTTON: one solid, friendly pill. No meter, no filament. */
 [data-theme="light"] .pb-cta { color: #fff; background: var(--ink); border: 0; border-radius: 999px;
@@ -2958,7 +2960,6 @@ const LIGHT_CSS = `
 [data-theme="light"] .pb-stage .pb-cue { color: rgba(29, 36, 48, 0.45); }
 
 /* The footer mark keeps its colour on paper. */
-[data-theme="light"] .pb-foot-mark { filter: none; opacity: 0.55; }
 `;
 
 // MARK: - the page
@@ -3189,8 +3190,8 @@ export function App() {
           <div className="pb-leaf">
             <header className="pb-top">
               <a className="pb-brand" href="/" onClick={go(false)}>
-                <img src="/mark.svg" alt="" width={42} height={23} />
-                <span>passband</span>
+                <img className="on-dark" src="/lockup-on-dark.svg" alt="Passband" width={152} height={28} />
+                <img className="on-light" src="/lockup.svg" alt="Passband" width={152} height={28} />
               </a>
               <nav className="pb-nav">
                 <a href="/self-host">Self-host</a>
@@ -3320,7 +3321,7 @@ export function App() {
 
       <footer className="pb-foot" data-track="footer">
         <div className="pb-foot-grid">
-          <a className="pb-foot-mark" href="/" aria-label="Passband home"><img src="/mark.svg" alt="" width={42} height={23} /></a>
+          <a className="pb-foot-mark" href="/" aria-label="Passband home"><img className="on-dark" src="/mark-mono-on-dark.svg" alt="" width={42} height={28} /><img className="on-light" src="/mark-mono.svg" alt="" width={42} height={28} /></a>
           <nav aria-label="Legal">
             <p>Legal</p>
             <a href="/terms">Terms of Service</a>

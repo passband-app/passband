@@ -243,17 +243,16 @@ fn context(conn: &Connection, account: AccountId, id: i64) -> Result<AgentContex
     let rules = rules(conn, account)?;
     let general_rules = general_rules(conn, account)?;
     let corrections = corrections(conn, account, id)?;
-    let sender_is_contact: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM contacts WHERE account_id=?1 AND addr=?2 COLLATE NOCASE)",
-        params![account, message.from_addr],
-        |row| row.get(0),
+    let sender_is_contact = is_contact(conn, account, &message.from_addr)?;
+    let first_contact = is_first_contact(
+        conn,
+        account,
+        id,
+        &message.from_addr,
+        &message.thread_id,
+        !message.is_sent && !message.is_spam,
+        sender_is_contact,
     )?;
-    let first_contact = !message.is_sent
-        && !message.is_spam
-        && !sender_is_contact
-        && !is_colleague(conn, account, id, &message.from_addr)?
-        && !sender_on_calendar(conn, account, &message.from_addr)?
-        && is_first_contact_thread(conn, account, &message.thread_id)?;
     let matched_rules: Vec<serde_json::Value> = rules
         .iter()
         .filter(|rule| {
@@ -320,6 +319,59 @@ fn context(conn: &Connection, account: AccountId, id: i64) -> Result<AgentContex
         memory: vec![],
         run_metadata: serde_json::json!({}),
     })
+}
+
+/// Someone the owner has written to.
+fn is_contact(conn: &Connection, account: AccountId, addr: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM contacts WHERE account_id=?1 AND addr=?2 COLLATE NOCASE)",
+        params![account, addr],
+        |row| row.get(0),
+    )?)
+}
+
+/// First contact (see `AgentContext::first_contact`), the whole rule.
+fn is_first_contact(
+    conn: &Connection,
+    account: AccountId,
+    message: i64,
+    from_addr: &str,
+    thread: &str,
+    inbound: bool,
+    sender_is_contact: bool,
+) -> Result<bool> {
+    Ok(inbound
+        && !sender_is_contact
+        && !is_colleague(conn, account, message, from_addr)?
+        && !sender_on_calendar(conn, account, from_addr)?
+        && is_first_contact_thread(conn, account, thread)?)
+}
+
+/// First contact for one message and, when it is, the evidence a triage run
+/// would attach, both read through `conn` with the production queries. For
+/// the offline eval (`squelch-eval`): it hands in a connection whose TEMP
+/// views shadow these tables with their rows as of a past moment, and that
+/// moment as `now`, so a replay cannot drift from these rules. Production
+/// never calls it.
+pub fn first_contact_facts(
+    conn: &Connection,
+    account: AccountId,
+    message: i64,
+    now: DateTime<Utc>,
+) -> Result<(bool, crate::store::agent_triage::OutreachEvidence)> {
+    let (from_addr, thread, inbound): (String, String, bool) = conn.query_row(
+        "SELECT from_addr, thread_id, is_sent=0 AND is_spam=0 FROM messages
+          WHERE account_id=?1 AND id=?2",
+        params![account, message],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let contact = is_contact(conn, account, &from_addr)?;
+    if !is_first_contact(
+        conn, account, message, &from_addr, &thread, inbound, contact,
+    )? {
+        return Ok((false, Default::default()));
+    }
+    Ok((true, outreach_evidence_at(conn, account, message, now)?))
 }
 
 /// The thread half of first contact (see `AgentContext::first_contact`): the
@@ -468,13 +520,23 @@ pub(super) fn outreach_evidence_conn(
     account: AccountId,
     message: i64,
 ) -> Result<crate::store::agent_triage::OutreachEvidence> {
+    outreach_evidence_at(conn, account, message, Utc::now())
+}
+
+/// [`outreach_evidence_conn`] with `now`, the end of the history's window.
+fn outreach_evidence_at(
+    conn: &Connection,
+    account: AccountId,
+    message: i64,
+    now: DateTime<Utc>,
+) -> Result<crate::store::agent_triage::OutreachEvidence> {
     let (from_addr, thread): (String, String) = conn.query_row(
         "SELECT from_addr, thread_id FROM messages WHERE account_id=?1 AND id=?2",
         params![account, message],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     Ok(crate::store::agent_triage::OutreachEvidence {
-        history: outreach_history(conn, account, message)?,
+        history: outreach_history(conn, account, message, now)?,
         organisation: sender_organisation(conn, account, message, &from_addr)?,
         copied_contacts: copied_contacts(conn, account, &thread)?,
     })
@@ -574,8 +636,9 @@ fn outreach_history(
     conn: &Connection,
     account: AccountId,
     message: i64,
+    now: DateTime<Utc>,
 ) -> Result<Option<serde_json::Value>> {
-    let since = (Utc::now() - chrono::Duration::days(OUTREACH_HISTORY_DAYS)).to_rfc3339();
+    let since = (now - chrono::Duration::days(OUTREACH_HISTORY_DAYS)).to_rfc3339();
     let mut stmt = conn.prepare(OUTREACH_HISTORY_SQL)?;
     let mut history = serde_json::Map::new();
     let rows = stmt.query_map(params![account, message, since], |row| {

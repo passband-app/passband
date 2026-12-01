@@ -210,50 +210,69 @@ pub fn console_callback_url(tenant_url: &str, pair_code: &str) -> String {
 /// is `'none'`, so there is no `<img src>` to point at `mark.svg` and no data
 /// URI either; an inline `<svg>` element is markup rather than a fetch, so it is
 /// the one way a logo reaches these pages without opening a hole for a third
-/// party to be watching from. `currentColor` on both the fill and the stroke
-/// makes the whole thing take its colour from CSS, which is what lets one copy
-/// serve the light and dark grounds.
+/// party to be watching from. `currentColor` makes the whole thing take its
+/// colour from CSS, which is what lets one copy serve the light and dark
+/// grounds.
 ///
-/// GENERATED, NOT DRAWN. The bars are `brand/svg/mark-mono.svg`'s verbatim, and
-/// the curve is that file's path run through Douglas-Peucker at a tolerance of
-/// one canvas unit: 350 points become 39, 4.5 kB becomes 0.3 kB, and at masthead
-/// size (one unit is 0.025 px there) the two are the same picture. `brand/`
-/// remains the source; if the geometry ever moves, this is regenerated from it
-/// rather than edited.
-///
-/// THE SIMPLIFICATION KEEPS THE RULE `brand/generate.ts` FAILS ITS BUILD OVER:
-/// no bar breaches the line, because the curve is the filter admitting the bars
-/// and not a decoration laid over them. Checked against every bar across its
-/// full width, the original clears by 0.59 units and this by 0.32; a cheaper
-/// simplification that looked identical at 26 px put three bars through the
-/// right shoulder, which is why the tolerance is where it is.
+/// GENERATED, NOT DRAWN: `brand/svg/mark-stamp.svg`'s paths, verbatim, and a
+/// test holds them to that file. If the mark changes, paste the new ones.
 ///
 /// `aria-hidden` because the wordmark beside it already says Passband, and a
 /// screen reader should not say it twice.
 const MARK: &str = concat!(
-    r#"<svg viewBox="0 221 1024 557" aria-hidden="true" fill="currentColor"><g>"#,
-    r#"<rect x="129.8" y="697.3" width="44.4" height="74.7" rx="22.2"/>"#,
-    r#"<rect x="189.8" y="600.7" width="44.4" height="171.3" rx="22.2"/>"#,
-    r#"<rect x="249.8" y="550.1" width="44.4" height="221.9" rx="22.2"/>"#,
-    r#"<rect x="309.8" y="420.4" width="44.4" height="351.6" rx="22.2"/>"#,
-    r#"<rect x="369.8" y="297.4" width="44.4" height="474.6" rx="22.2"/>"#,
-    r#"<rect x="429.8" y="370.0" width="44.4" height="402.0" rx="22.2"/>"#,
-    r#"<rect x="489.8" y="253.1" width="44.4" height="518.9" rx="22.2"/>"#,
-    r#"<rect x="549.8" y="329.5" width="44.4" height="442.5" rx="22.2"/>"#,
-    r#"<rect x="609.8" y="356.3" width="44.4" height="415.7" rx="22.2"/>"#,
-    r#"<rect x="669.8" y="362.2" width="44.4" height="409.8" rx="22.2"/>"#,
-    r#"<rect x="729.8" y="555.9" width="44.4" height="216.1" rx="22.2"/>"#,
-    r#"<rect x="789.8" y="619.1" width="44.4" height="152.9" rx="22.2"/>"#,
-    r#"<rect x="849.8" y="699.3" width="44.4" height="72.7" rx="22.2"/>"#,
-    r#"</g><path fill="none" stroke="currentColor" stroke-width="12" "#,
-    r#"stroke-linecap="round" stroke-linejoin="round" d="#,
-    // The quote that opens `d` is on THIS line: `d="#` above would end the
-    // raw string at that quote and leave the attribute unquoted.
-    r#""M-12 768L12 765L33 760L54 752L69 745L87 733L102 721L117 707L135 686"#,
-    r#"L159 653L189 602L279 420L309 364L339 316L369 279L384 265L399 254"#,
-    r#"L414 244L429 238L462 229L501 227L552 228L588 235L606 242L621 251"#,
-    r#"L636 262L651 275L681 311L711 357L744 418L834 600L861 646L888 685"#,
-    r#"L918 718L936 733L954 744L972 753L993 760L1035 768"/></svg>"#,
+    r#"<svg viewBox="142.4 275.6 739.2 492.8" aria-hidden="true">"#,
+    r##"<path fill="currentColor" fill-rule="evenodd" d="M164.4 363.6L165.4 348.1L166.7 341."##,
+    r##"2L169.2 332.7L171.7 326.9L175.9 320.1L179.6 315.5L185.3 310.2L184.1 311.2L185.2 314."##,
+    r##"6L190.4 323.3L201.5 336.1L278.2 436.6L297.7 460.8L315.8 482.4L332.8 501.4L348.1 517."##,
+    r##"2L320.8 569L302.3 601L293 615.1L284.9 626.3L276.8 636.3L268.7 645L260.6 652.4L251.3 "##,
+    r##"659.6L242 665.3L232.8 669.7L222.3 673.4L211.9 676.1L200.3 678L186.4 679.4L187 688.5L"##,
+    r##"189.3 696.2L193.3 702.3L198.9 706.6L205.2 709.1L214 710.3L269.6 710.4L269.9 686.4L27"##,
+    r##"1.3 681.1L274.1 677.1L278.1 674.3L283.4 672.9L307.9 672.6L313.2 673.2L317.6 674.8L32"##,
+    r##"1 677.5L323.4 681.1L324.5 684.5L325.1 688.4L325.1 710.4L341.1 710.4L341.1 630.8L341."##,
+    r##"5 626.6L342.7 622.5L344.3 619.6L346.4 617.3L349.1 615.5L353 614.1L358.4 613.5L379.4 "##,
+    r##"613.5L386 614.5L391 617L394.4 621L396.3 626.6L396.7 631.5L396.7 710.4L412.7 710.4L41"##,
+    r##"2.7 567.1L425.7 573.3L439.7 578.5L453.3 582.2L468.2 584.8L468.2 710.4L484.2 710.4L48"##,
+    r##"4.2 586.3L512 586.9L539.8 586.3L539.8 710.4L555.8 710.4L555.8 584.8L570.7 582.2L584."##,
+    r##"3 578.5L598.3 573.3L611.3 567.1L611.3 710.4L627.3 710.4L627.3 631.5L627.8 626L629.9 "##,
+    r##"620.5L633.4 616.6L638.6 614.3L645.3 613.5L665.6 613.5L671.6 614.3L674.9 615.5L677.6 "##,
+    r##"617.3L679.7 619.6L681.5 623.1L682.5 626.6L682.9 630.8L682.9 710.4L698.9 710.4L698.9 "##,
+    r##"688.4L699.5 684.5L700.6 681.1L703 677.5L706.4 674.8L710.8 673.2L716.9 672.6L740.6 67"##,
+    r##"2.9L745.9 674.3L749.9 677.1L752.7 681.1L754.1 686.4L754.4 710.4L811.2 710.3L816.8 70"##,
+    r##"9.6L822.5 707.8L827.4 705.2L831.3 701.6L833.8 697.9L836 692.6L837.3 686.3L837.6 679."##,
+    r##"4L823.7 678L812.1 676.1L801.7 673.4L791.2 669.7L782 665.3L772.7 659.6L763.4 652.4L75"##,
+    r##"5.3 645L747.2 636.3L739.1 626.3L731 615.1L721.7 601L703.2 569L675.9 517.2L691.2 501."##,
+    r##"4L706.4 484.4L739.8 444.1L769 406.6L822.5 336.1L833.6 323.3L837.8 316.6L839.9 311.2L"##,
+    r##"844.4 315.5L848.1 320.1L851.3 325.1L854 330.7L856.1 336.8L857.8 343.4L858.9 350.6L85"##,
+    r##"9.6 360.9L859.6 683.1L859.1 690.9L857.8 700.6L855.5 709.3L852.3 717.1L849.3 722.3L84"##,
+    r##"4.4 728.5L838.7 733.8L832.1 738.1L826.5 740.8L818.2 743.5L809.1 745.4L799 746.3L227."##,
+    r##"7 746.4L219.9 745.9L210.2 744.6L201.5 742.3L193.7 739.1L188.5 736.1L182.3 731.2L178."##,
+    r##"3 727L173.7 720.6L170.8 715.2L167.9 707.2L165.8 698.2L164.7 688.4ZM188.5 307.9L195.6"##,
+    r##" 304L205.8 300.5L217.4 298.3L230.4 297.6L796.3 297.6L806.6 298.3L818.2 300.5L826.5 3"##,
+    r##"03.2L834.3 307.2L833.7 310.6L832.3 313.8L826.8 321.7L817.5 331.7L779.7 376.4L747.6 4"##,
+    r##"11.5L722.6 437.1L697.6 461L673.2 482.6L651.3 500.2L633.3 513.3L617 523.6L601.2 532L5"##,
+    r##"85.9 538.3L571.8 542.5L557.4 545.2L541.8 546.5L521 546.9L491.3 546.8L475.3 546.1L459"##,
+    r##".9 544.1L446.3 541L431.8 535.9L415.7 528.4L399.1 518.7L381.9 507.1L359.5 489.8L336.1"##,
+    r##" 469.8L312.1 447.5L285.7 421.2L249.4 382.2L228.5 358.2L206.5 331.7L199.2 324L195.5 3"##,
+    r##"19.6L191.7 313.8L190.3 310.6L189.7 307.2Z"/><path fill="currentColor" fill-opacity=""##,
+    r##"0.4" fill-rule="evenodd" d="M186.4 679.4L200.3 678L211.9 676.1L222.3 673.4L232.8 669"##,
+    r##".7L242 665.3L251.3 659.6L260.6 652.4L268.7 645L276.8 636.3L284.9 626.3L293 615.1L302"##,
+    r##".3 601L320.8 569L348.1 517.2L365.5 533.6L381.4 546.7L396.6 557.6L412.7 567.1L412.7 7"##,
+    r##"10.4L396.7 710.4L396.4 627.3L394.9 622L392.2 618L388.2 615.3L382.9 613.8L358.4 613.5"##,
+    r##"L353 614.1L349.6 615.3L346.8 617L344.6 619.2L342.7 622.5L341.6 626L341.1 630.8L341.1"##,
+    r##" 710.4L325.1 710.4L325.1 689.1L324 682.7L322.3 679.2L319.8 676.4L316.6 674.3L312.6 6"##,
+    r##"73.1L307.9 672.6L284.7 672.7L279.2 673.9L274.9 676.4L271.6 680.6L269.9 686.4L269.6 7"##,
+    r##"10.4L214 710.3L208.3 709.8L202.4 708.2L198.9 706.6L195.2 704.1L192.7 701.6L190.2 697"##,
+    r##".9L188.6 694.4L187.2 689.6ZM468.2 584.8L484.2 586.3L484.2 710.4L468.2 710.4ZM539.8 5"##,
+    r##"86.3L555.8 584.8L555.8 710.4L539.8 710.4ZM611.3 567.1L627.4 557.6L642.6 546.7L658.5 "##,
+    r##"533.6L675.9 517.2L700.9 564.7L717.1 593.4L732.1 616.8L740.3 627.8L747.2 636.3L756.5 "##,
+    r##"646.1L766.9 655.3L776.2 661.8L786.6 667.6L798.2 672.3L809.8 675.6L822.5 677.9L837.6 "##,
+    r##"679.4L837.4 685.2L836.5 690.6L835.4 694.4L833.4 698.7L830.1 702.9L825.9 706.2L820.7 "##,
+    r##"708.5L814.6 709.9L807.6 710.4L754.4 710.4L754.1 686.4L752.7 681.1L749.5 676.7L745.4 "##,
+    r##"674.1L740 672.8L714.7 672.7L710.2 673.4L705.9 675.1L702.7 677.9L700.4 681.6L699.4 68"##,
+    r##"5.1L698.9 689.1L698.9 710.4L682.9 710.4L682.9 630.8L682.5 626.6L681.3 622.5L679.7 61"##,
+    r##"9.6L677.6 617.3L674.9 615.5L671 614.1L665.6 613.5L643.9 613.5L638 614.5L633 617L629."##,
+    r##"6 621L627.7 626.6L627.3 631.5L627.3 710.4L611.3 710.4Z"/>"##,
+    "</svg>",
 );
 
 /// Where the Newsreader webfont is served. Same origin as every page here.
@@ -1479,6 +1498,18 @@ pub fn problem(status: StatusCode, heading: &str, detail: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every mark drawn into our own markup is the brand's one-colour mark.
+    /// These are pasted by hand, so a logo change can miss one.
+    #[test]
+    fn inline_marks_are_the_brands() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).expect(path);
+        let stamp = read("brand/svg/mark-stamp.svg");
+        let paths = &stamp[stamp.find("<path").unwrap()..stamp.rfind("</svg>").unwrap()];
+        assert!(MARK.contains(paths.trim()));
+        assert!(read("crates/squelch-mcp/src/draft_card.html").contains(paths.trim()));
+    }
     use crate::admin_views::tests::{row, waiting};
     use crate::admin_views::{admin_login, admin_overview};
     use crate::store::GmailStepCounts;
@@ -2110,8 +2141,8 @@ mod tests {
                 "{html}"
             );
             assert!(html.contains("<svg"), "{html}");
-            // The passband curve's path is quoted, or the browser drops it.
-            assert!(html.contains(r#" d="M-12 768"#), "{html}");
+            // The envelope's path is quoted, or the browser drops it.
+            assert!(html.contains(r#" d="M164.4 363.6"#), "{html}");
             // Inline, not fetched: an `<img src>` or a `url()` in the masthead
             // would be a request `default-src 'none'` refuses, i.e. a broken
             // logo. The stylesheet's one `url()` is the same-origin font.

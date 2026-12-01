@@ -189,7 +189,7 @@ private struct IPhoneNotificationPreview: View {
                 if let image = colorScheme == .dark ? (IntroBrand.lightMark ?? IntroBrand.mark) : IntroBrand.mark {
                     image.resizable().scaledToFit().padding(size * 0.3)
                 } else {
-                    Image(systemName: "waveform").font(Typo.ui(size * 0.9, weight: .bold, fixed: fixed))
+                    Image(systemName: "envelope.fill").font(Typo.ui(size * 0.9, weight: .bold, fixed: fixed))
                 }
             }
             .frame(width: mark, height: mark)

@@ -105,8 +105,8 @@ pub const SUBJECT: &str = "You shouldn't have had to open these";
 /// The headline, first and large.
 pub const HEADLINE: &str = "Your email didn't need to be that much work.";
 /// The Passband mark above the headline: the same public asset the invite
-/// email uses (`squelch-control`'s `resend::MARK_URL`), in its variant for a
-/// light background, as the invite's is for a dark one. A fixed URL with no
+/// email uses (`squelch-control`'s `resend::MARK_URL`), under its own name.
+/// The envelope is at the left of a 45x24 slot, so less space follows it. A fixed URL with no
 /// per-user parameters, so fetching it tells us nothing about who opened the
 /// note. The wordmark beside it is live text, so a client that blocks remote
 /// images still shows the name.
@@ -432,7 +432,7 @@ pub fn compose(lines: &[NoteLine]) -> Option<Note> {
         "<table {TABLE} style=\"max-width:560px;font-family:-apple-system,Helvetica,Arial,sans-serif;color:#1d1d1f\">\n\
          <tr><td style=\"padding:0 0 28px 0\">\n\
          <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>\n\
-         <td style=\"padding-right:10px\"><img src=\"{MARK_URL}\" alt=\"\" width=\"45\" height=\"24\" style=\"display:block;border:0\"></td>\n\
+         <td style=\"padding-right:2px\"><img src=\"{MARK_URL}\" alt=\"\" width=\"45\" height=\"24\" style=\"display:block;border:0\"></td>\n\
          <td style=\"font:500 22px/1 Newsreader,Georgia,'Times New Roman',serif;color:#1d1d1f;vertical-align:middle\">Passband</td>\n\
          </tr></table></td></tr>\n\
          <tr><td style=\"padding:0 0 6px 0;font:500 28px/1.15 Newsreader,Georgia,'Times New Roman',serif;letter-spacing:-0.01em;color:#1d1d1f\">{}</td></tr>\n\

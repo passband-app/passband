@@ -171,8 +171,6 @@ struct ZoneCard<Content: View>: View {
     var subtitle: String?
     /// A semantic tint; nil uses the standard passband wash.
     var tint: Color?
-    /// The count pill in the passband's peach: For your eyes only.
-    var countInBand = false
     var trailing: AnyView?
     @ViewBuilder var content: Content
 
@@ -182,7 +180,6 @@ struct ZoneCard<Content: View>: View {
         count: Int? = nil,
         subtitle: String? = nil,
         tint: Color? = nil,
-        countInBand: Bool = false,
         trailing: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -191,7 +188,6 @@ struct ZoneCard<Content: View>: View {
         self.count = count
         self.subtitle = subtitle
         self.tint = tint
-        self.countInBand = countInBand
         self.trailing = trailing
         self.content = content()
     }
@@ -229,11 +225,10 @@ struct ZoneCard<Content: View>: View {
                     if let count, count > 0 {
                         Text("\(count)")
                             .font(Typo.num(11, weight: .semibold))
-                            .foregroundStyle(countInBand ? Palette.bandInk : Palette.inkFaint)
+                            .foregroundStyle(Palette.inkFaint)
                             .padding(.horizontal, Space.s6)
                             .padding(.vertical, 1)
-                            .background(
-                                Capsule().fill(countInBand ? Palette.bandSoft : Palette.hairline))
+                            .background(Capsule().fill(Palette.hairline))
                     }
                     #if os(macOS)
                         subtitleText
@@ -732,24 +727,24 @@ struct PaletteShell<Field: View, Rows: View>: View {
         /// far below these the backdrop bleeds through until light mode reads as a
         /// muddy dark one over a dark wallpaper, which is the case they are tuned
         /// against. The canvas carries the theme, so it stays denser than the wash.
-        ///
-        /// NEARLY OPAQUE, because the page is now a list of mail rather than
-        /// glass cards floating over a wallpaper: one-line rows need a ground
-        /// that holds still.
-        static let canvasTop: Double = 0.95
-        static let canvasBottom: Double = 0.92
+        static let canvasTop: Double = 0.54
+        static let canvasBottom: Double = 0.6
+        static let brandWash: Double = 0.44
 
         var body: some View {
             ZStack {
                 VisualEffectBackdrop()
-                // The icon's tile: warm paper by day, warm-neutral charcoal by
-                // night. The blue lives in the sidebars and the accent.
+                // The canvas is blue, not neutral: light mode a pale sky deepening
+                // toward the bottom, dark mode a blue-black rather than a true
+                // black, so the accent still has somewhere to sit.
                 LinearGradient(
                     colors: [
-                        Color(light: 0xFBFAF6, dark: 0x1D1E1F).opacity(Self.canvasTop),
-                        Color(light: 0xF6F4EE, dark: 0x161718).opacity(Self.canvasBottom),
+                        Color(light: 0xE6EFFC, dark: 0x0C1420).opacity(Self.canvasTop),
+                        Color(light: 0xD5E5F8, dark: 0x080E19).opacity(Self.canvasBottom),
                     ],
                     startPoint: .top, endPoint: .bottom)
+                // The brand wash on top, so empty window area is passband's too.
+                Palette.glassTint.opacity(Self.brandWash)
             }
         }
     }

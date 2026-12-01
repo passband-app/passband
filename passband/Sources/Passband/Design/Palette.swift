@@ -9,31 +9,22 @@ import SwiftUI
 enum Palette {
     // MARK: - the accent
 
-    /// The envelope blue: the icon's body, between the two ends of its
-    /// gradient by day and lifted for text on a dark ground.
+    /// The passband blue. Saturated on purpose.
     static let accent = Color(
-        light: Color(hex: 0x2578A6), dark: Color(hex: 0x58A8D6))
-    /// The envelope's deep end, for amounts, links and pressed states.
+        light: Color(hex: 0x2B7FD4), dark: Color(hex: 0x4E9BEA))
+    /// Deeper blue for amounts, links and pressed states.
     static let accentInk = Color(
-        light: Color(hex: 0x16577A), dark: Color(hex: 0x8FCBEC))
+        light: Color(hex: 0x1C63AE), dark: Color(hex: 0x82BAF5))
     /// The wash behind a selected row / CTA fill.
     static let accentSoft = Color(
-        light: Color(hex: 0x2578A6).opacity(0.14),
-        dark: Color(hex: 0x58A8D6).opacity(0.20))
-
-    /// THE PASSBAND: the icon's peach, for the mail that got through. The
-    /// For-your-eyes count wears it and nothing else does, so it goes on
-    /// meaning that. Never a warning: coral and amber say those.
-    static let bandSoft = Color(
-        light: Color(hex: 0xFB9F84).opacity(0.30), dark: Color(hex: 0xFFA35E).opacity(0.22))
-    /// Words on `bandSoft`.
-    static let bandInk = Color(light: Color(hex: 0x8A3A22), dark: Color(hex: 0xFFC59A))
+        light: Color(hex: 0x2B7FD4).opacity(0.14),
+        dark: Color(hex: 0x4E9BEA).opacity(0.20))
 
     /// The glass tint the app's own chrome uses. Alpha stays low: a tint this
     /// saturated stops being glass and becomes a blue box.
-    static let glassTint = Color(hex: 0x3D8FBD).opacity(0.10)
+    static let glassTint = Color(hex: 0x2B7FD4).opacity(0.10)
     /// A stronger tint for surfaces that must read as "passband's own".
-    static let glassTintStrong = Color(hex: 0x3D8FBD).opacity(0.18)
+    static let glassTintStrong = Color(hex: 0x2B7FD4).opacity(0.18)
 
     /// Search evidence is distinct from blue selection and unfinished status.
     static let searchMatch = Color(light: Color(hex: 0xFAEDC3), dark: Color(hex: 0x594B29))
@@ -117,7 +108,7 @@ enum Palette {
     /// Long-form mail is a reading PAGE, not a glass panel: body copy must never
     /// sit on a busy wallpaper, so message cards stay solid.
     static let readerBackground = Color(
-        light: Color(hex: 0xFCFBF8), dark: Color(hex: 0x1A1B1D))
+        light: Color(hex: 0xF7FAFD), dark: Color(hex: 0x131A24))
 
     /// A Reading card whose newest mail is something to read rather than a
     /// promotion: a faint warm paper tint, so the pieces worth sitting down
@@ -126,13 +117,7 @@ enum Palette {
         light: Color(hex: 0xC9A15A).opacity(0.32), dark: Color(hex: 0xE8CF9E).opacity(0.20))
 
     /// The stand-in canvas when glass has nothing to sample.
-    static let canvas = Color(light: Color(hex: 0xF4F2EB), dark: Color(hex: 0x151617))
-
-    /// The sidebars' tint: the icon's flap, pale ice by day and smoked steel
-    /// by night, over the sidebar material. Cool panels either side of a warm
-    /// page is the icon's own contrast.
-    static let sidebar = Color(
-        light: Color(hex: 0xD8EEF9).opacity(0.50), dark: Color(hex: 0x7D9AB2).opacity(0.10))
+    static let canvas = Color(light: Color(hex: 0xEDF3FA), dark: Color(hex: 0x0E141D))
 
     // MARK: - avatar palette
 

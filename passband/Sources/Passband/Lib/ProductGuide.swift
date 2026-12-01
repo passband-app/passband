@@ -288,7 +288,7 @@ enum ProductGuide {
         - For your eyes: the to-do list. Mail with a real obligation or date, and live conversations with people the user writes to. It shows 10 rows, then a "more" button. Reading an email keeps it there; marking it done clears it.
         - Reading: newsletters, announcements and offers, one card per sender. Clicking a card opens that sender's latest email, and the left and right arrows step through the rest of theirs.
 
-        Right column, records pulled out of the mail (the column hides when all four are empty):
+        Right column, records pulled out of the mail (on the Mac each section shows only while it has something in it, and the column hides when all four are empty):
         - Calendar: invites, reservations and changes to them. An item leaves once it starts.
         - Shipments: packages in flight and anything delivered today, with the carrier's own status.
         - Billing: bills, statements and bank alerts from the last day, or since the user last looked.

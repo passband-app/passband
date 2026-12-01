@@ -49,10 +49,7 @@ struct SidebarRail: View {
     private static let travel: Animation = .smooth(duration: 0.32)
     /// Tint the pane carries at rest, and the extra it picks up mid-travel.
     private static let restTint: Double = 0.26
-    private static let travelTint: Double = 0.26
-    /// The flat tint under that, at rest: the rail is pale ice, and glass
-    /// alone on ice is a white tile nobody can find.
-    private static let restFill: Double = 0.14
+    private static let travelTint: Double = 0.16
 
     var body: some View {
         railStack
@@ -97,7 +94,7 @@ struct SidebarRail: View {
                 // jump. A colour's opacity interpolates.
                 .overlay {
                     RoundedRectangle(cornerRadius: Self.selectorRadius, style: .continuous)
-                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : Self.restFill))
+                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : 0))
                 }
                 // NOT `.interactive()`: that material takes the hits it tracks,
                 // and this pane sits over whichever button is active, so an
@@ -338,8 +335,7 @@ struct SidebarRail: View {
 
 /// The material both of the window's sidebars are made of: the rail on the
 /// leading edge and the sitrep's records on the trailing one. Drawn for the
-/// leading edge; the trailing sidebar flips it, so its shoulder is the rail's
-/// mirror image.
+/// leading edge; the trailing sidebar flips it.
 struct SidebarSurface: View {
     var radius: CGFloat = 12
 
@@ -350,7 +346,7 @@ struct SidebarSurface: View {
             style: .continuous)
         shape
             .fill(.thinMaterial)
-            .overlay(shape.fill(Palette.sidebar))
+            .overlay(shape.fill(Palette.glassTint.opacity(0.5)))
             // The hairline follows the silhouette — trailing edge, shoulder,
             // top — where a straight trailing rule would cut the curve.
             .overlay(

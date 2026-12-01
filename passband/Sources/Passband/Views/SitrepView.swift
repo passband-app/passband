@@ -138,34 +138,37 @@ struct SitrepView: View {
         let visible = cursor.expanded ? ranked : Array(ranked.prefix(eyesVisible))
         let overflow = ranked.count - eyesVisible
         let threadIds = ranked.map(\.thread_id)
+        let records = records
 
         return VStack(spacing: 0) {
             masthead
                 // The shortcut hints hang below the bar, over the hero.
                 .zIndex(1)
+            // ACROSS BOTH COLUMNS, so the list and the sidebar start together
+            // on the rule under it.
+            pageHead
+            // The edge mail scrolls under and the sidebar hangs from. Not over
+            // the quiet scene, unless there is a sidebar to hang.
+            Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
             HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    pageHead
-                    ScrollView(.vertical) {
-                        VStack(spacing: Space.s24) {
-                            leftZones(visible: visible, overflow: overflow)
-                            // NARROW: records under the mail, one scroll. They
-                            // are reference material, so they yield the fold
-                            // to the items that need acting on.
-                            if !wide, !recordsEmpty { stackedRecords }
-                        }
-                        .padding(.top, Space.s14)
-                        .padding(.bottom, Space.scaled(28))
+                ScrollView(.vertical) {
+                    VStack(spacing: Space.s24) {
+                        leftZones(visible: visible, overflow: overflow)
+                        // NARROW: records under the mail, one scroll. They
+                        // are reference material, so they yield the fold
+                        // to the items that need acting on.
+                        if !wide, !records.isEmpty { stackedRecords(records) }
                     }
-                    .scrollIndicators(wide ? .hidden : .automatic)
+                    .padding(.top, Space.s14)
+                    .padding(.bottom, Space.scaled(28))
                 }
+                .scrollIndicators(wide ? .hidden : .automatic)
                 .environment(\.zoneSurface, .page)
                 .frame(maxWidth: .infinity, alignment: .top)
 
-                // THE RECORDS SIDEBAR IS PINNED, full height, beside the hero
-                // as well as the list: reference you read WHILE working the
-                // mail, so it must not leave with it.
-                if wide, !recordsEmpty { recordsSidebar }
+                // THE RECORDS SIDEBAR IS PINNED: reference you read WHILE
+                // working the mail, so it must not leave with it.
+                if wide, !records.isEmpty { recordsSidebar(records) }
             }
             .frame(maxHeight: .infinity)
         }
@@ -190,7 +193,7 @@ struct SitrepView: View {
                 }
             }
         #endif
-        .animation(.easeInOut(duration: 0.3), value: recordsEmpty)
+        .animation(.easeInOut(duration: 0.3), value: records)
         .task {
             await clockTicks(every: 30, while: { Platform.isAppOnScreen }) {
                 // Not on a fresh mount, which has just drawn with now.
@@ -295,9 +298,6 @@ struct SitrepView: View {
             .padding(.horizontal, Space.page)
             .padding(.top, Space.s6)
             .padding(.bottom, Space.s14)
-        // The edge mail scrolls under. Not over the quiet scene, which has
-        // no list for it to be the top of.
-        Hairline().opacity(quiet ? 0 : 1)
     }
 
     /// What the hero says over an empty board that is empty for a reason other
@@ -326,14 +326,25 @@ struct SitrepView: View {
         isClear && store.zones.readingLoaded && readingSenders.isEmpty
     }
 
-    /// Every records card would only say it has nothing. Four cards of "No
-    /// receipts today." is a dashboard of absences, so the rail steps aside.
-    private var recordsEmpty: Bool {
+    /// A records section, in the order the sidebar shows them.
+    private enum RecordSection: CaseIterable {
+        case calendar, shipments, banking, receipts
+    }
+
+    /// The records sections WITH SOMETHING IN THEM; the rest are not drawn. A
+    /// "No receipts today." is an absence to read past. Each asks its zone's
+    /// own rule, so a section goes when its last row does, and all four empty
+    /// means no sidebar. The clock is read because rows also age out.
+    private var records: [RecordSection] {
         _ = clock
-        return CalendarZone.rows(store, now: Date()).isEmpty
-            && ShipmentsZone.rows(store).isEmpty
-            && BankingZone.rows(store).isEmpty
-            && ReceiptsZone.rows(store).isEmpty
+        return RecordSection.allCases.filter { section in
+            switch section {
+            case .calendar: !CalendarZone.rows(store, now: Date()).isEmpty
+            case .shipments: !ShipmentsZone.rows(store).isEmpty
+            case .banking: !BankingZone.rows(store).isEmpty
+            case .receipts: !ReceiptsZone.rows(store).isEmpty
+            }
+        }
     }
 
     // MARK: - columns
@@ -358,22 +369,37 @@ struct SitrepView: View {
         }
     }
 
+    @ViewBuilder
+    private func zone(_ section: RecordSection) -> some View {
+        switch section {
+        case .calendar: CalendarZone()
+        case .shipments: ShipmentsZone(cursor: cursor)
+        case .banking: BankingZone()
+        case .receipts: ReceiptsZone()
+        }
+    }
+
     /// The records as the trailing sidebar: one panel, a section per zone,
     /// ruled off from each other. Its own scroll view, so sections taller than
     /// the window are still reachable; `.basedOnSize` keeps it inert until
     /// then.
-    private var recordsSidebar: some View {
+    private func recordsSidebar(_ records: [RecordSection]) -> some View {
         ScrollView(.vertical) {
             VStack(spacing: 0) {
-                CalendarZone()
-                sectionRule
-                ShipmentsZone(cursor: cursor)
-                sectionRule
-                BankingZone()
-                sectionRule
-                ReceiptsZone()
+                ForEach(records, id: \.self) { section in
+                    VStack(spacing: 0) {
+                        // Between sections only, whichever of them are here.
+                        if section != records.first {
+                            Hairline().padding(.horizontal, Space.s16)
+                        }
+                        zone(section)
+                    }
+                    .transition(.opacity)
+                }
             }
-            .padding(.top, Space.s4)
+            // With the section's own inset, its first title sits on For your
+            // eyes' line.
+            .padding(.top, Space.s2)
             .padding(.bottom, Space.scaled(28))
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -382,9 +408,9 @@ struct SitrepView: View {
         .frame(width: Self.railWidth)
         #if os(macOS)
             .background {
-                // The rail's surface, flipped: the window's two sidebars are
-                // one material with mirrored shoulders.
-                SidebarSurface()
+                // The rail's surface, flipped, and square at the top: it hangs
+                // from the rule under the headline, which is its top edge.
+                SidebarSurface(radius: 0)
                     .scaleEffect(x: -1)
                     .ignoresSafeArea(edges: .bottom)
             }
@@ -392,27 +418,23 @@ struct SitrepView: View {
         .transition(.opacity)
     }
 
-    private var sectionRule: some View {
-        Hairline().padding(.horizontal, Space.s16)
-    }
-
     /// The records under the mail, for a page too narrow for the sidebar: two
-    /// top-aligned columns rather than a LazyVGrid, because a grid row takes
-    /// its tallest cell's height and these are never the same height.
-    private var stackedRecords: some View {
-        VStack(spacing: Space.s8) {
+    /// top-aligned columns, dealt out in order, rather than a LazyVGrid,
+    /// because a grid row takes its tallest cell's height and these are never
+    /// the same height. A lone section takes the whole width.
+    private func stackedRecords(_ records: [RecordSection]) -> some View {
+        let columns = [0, 1].map { side in
+            records.enumerated().filter { $0.offset % 2 == side }.map(\.element)
+        }.filter { !$0.isEmpty }
+        return VStack(spacing: Space.s8) {
             Hairline().padding(.horizontal, Space.page)
             HStack(alignment: .top, spacing: Space.s8) {
-                VStack(spacing: Space.s8) {
-                    CalendarZone()
-                    BankingZone()
+                ForEach(columns, id: \.first) { column in
+                    VStack(spacing: Space.s8) {
+                        ForEach(column, id: \.self) { zone($0) }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
-                VStack(spacing: Space.s8) {
-                    ShipmentsZone(cursor: cursor)
-                    ReceiptsZone()
-                }
-                .frame(maxWidth: .infinity)
             }
             // The sections inset their own words the rest of the way.
             .padding(.horizontal, Space.page - Space.s16)
@@ -431,7 +453,7 @@ struct SitrepView: View {
     }()
 
     private var masthead: some View {
-        HStack(alignment: .center, spacing: Space.s10) {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s10) {
             HStack(alignment: .firstTextBaseline, spacing: Space.scaled(7)) {
                 Text("passband")
                     .font(Typo.serif(19, weight: .medium))
@@ -483,7 +505,6 @@ struct SitrepView: View {
             symbol: "eye", title: "For your eyes", count: store.sitrep.standing.count,
             // What the zone is, in the Reading zone's register.
             subtitle: "waiting on a reply or a decision from you",
-            countInBand: true,
             trailing: store.sitrep.standing.isEmpty
                 ? nil
                 : AnyView(
@@ -495,9 +516,7 @@ struct SitrepView: View {
                         store.startWalk(first.thread_id, queue: walk)
                     })
         ) {
-            // ROWS OF MAIL, in the mail list's own columns: who, what, when.
-            // Measured as a list so every row draws the same sender column.
-            MailColumnsReader {
+            // ROWS OF MAIL, ruled off from each other, flat on the page.
             VStack(spacing: 0) {
                 Hairline()
                 ForEach(Array(visible.enumerated()), id: \.element.id) { i, u in
@@ -512,7 +531,6 @@ struct SitrepView: View {
                     }
                 }
                 if overflow > 0 { expander(overflow) }
-            }
             }
             // Only LEAVING the zone ends the hover — crossing between rows never
             // fires a parent's hover, so a sweep still can't flicker actionable
@@ -817,47 +835,18 @@ private struct DashHero: View {
         @Environment(AppStore.self) private var store
 
         var body: some View {
-            HStack(spacing: Space.s6) {
-                MastheadSearch { store.openSearch() }
+            HStack(spacing: Space.s2) {
                 MastheadShortcut(symbol: "square.and.pencil", label: "new message", key: "c") {
                     store.openComposeNew()
+                }
+                MastheadShortcut(symbol: "magnifyingglass", label: "search", key: "/") {
+                    store.openSearch()
                 }
             }
             // The bar and the records rail are both inset 24, so pull the
             // cluster out until the last GLYPH (not its 30pt hit tile) lands
             // on the rail's right edge.
             .padding(.trailing, -6)
-        }
-    }
-
-    /// Search, drawn as the field every mail app has up here. It is a door,
-    /// not a field: the panel it opens has the real one, with the caret in it.
-    private struct MastheadSearch: View {
-        let action: () -> Void
-        @State private var hovering = false
-
-        var body: some View {
-            Button(action: action) {
-                HStack(spacing: Space.s6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(Typo.ui(11, weight: .medium))
-                    Text("Search mail")
-                        .font(Typo.rowSub)
-                    Spacer(minLength: Space.s8)
-                    Kbd("/")
-                }
-                .foregroundStyle(hovering ? Palette.inkDim : Palette.inkFaint)
-                .padding(.horizontal, Space.s10)
-                .frame(width: Typo.measure(230), height: 26)
-                .background(Capsule().fill(Palette.hairline.opacity(hovering ? 0.8 : 0.5)))
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 0.5))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .accessibilityLabel("search")
-            .accessibilityHint("shortcut /")
         }
     }
 
@@ -960,24 +949,36 @@ private struct AuthEyesRow: View {
             cursor.index = index
             store.requestReveal(meta)
         } label: {
-            EyesRowLayout(update: update) {
-                HStack(spacing: Space.s6) {
-                    Image(systemName: "lock.fill")
-                        .font(Typo.ui(10))
-                        .foregroundStyle(tone)
-                        .help("Sealed. Opening it reveals it once and writes an audit entry.")
-                    Text(update.one_line.isEmpty ? AuthCopy.label(meta.kind) : update.one_line)
-                        .font(Typo.ui(12.5))
-                        .foregroundStyle(Palette.inkDim)
-                        .truncationMode(.tail)
-                }
-            } marks: {
+            HStack(spacing: Space.scaled(9)) {
+                Avatar(sender: update.senderString, size: 22)
+                Text(SenderCache.resolved(update.senderString).displayName)
+                    .font(Typo.ui(12, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .layoutPriority(2)
+                Image(systemName: "lock.fill")
+                    .font(Typo.ui(10))
+                    .foregroundStyle(tone)
+                    .help("Sealed. Opening it reveals it once and writes an audit entry.")
+                Text(update.one_line.isEmpty ? AuthCopy.label(meta.kind) : update.one_line)
+                    .font(Typo.rowSub)
+                    .foregroundStyle(Palette.inkDim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Chip(
                     text: meta.isCritical ? "Critical" : AuthCopy.label(meta.kind),
                     tone: tone,
                     symbol: meta.isCritical ? "exclamationmark.triangle.fill" : AuthCopy.symbol(meta.kind),
                     filled: meta.isCritical
                 )
+                .layoutPriority(3)
+            }
+            .padding(.horizontal, EyesRow.hPadding)
+            .padding(.vertical, Space.scaled(7))
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Hairline().padding(.horizontal, EyesRow.hPadding)
             }
         }
         .buttonStyle(.plain)
@@ -1001,10 +1002,7 @@ private struct AuthEyesRow: View {
 /// the hover/selection wash spends the page's gutter instead of indenting it.
 @MainActor
 private enum EyesRow {
-    static var hPadding: CGFloat { DeskRow.hPadding }
-    /// Taller than the All mail list's row: this one is ten rows to act on,
-    /// not a thousand to scan.
-    static var vPadding: CGFloat { Space.scaled(9) }
+    static var hPadding: CGFloat { Space.s10 }
 }
 
 private struct ObligationRow: View {
@@ -1041,20 +1039,55 @@ private struct ObligationRow: View {
             cursor.index = index
             store.openThread(update.thread_id, queue: eyesWalk(store), from: .sitrep)
         } label: {
-            EyesRowLayout(update: update) {
-                words
-            } marks: {
-                // The amount gives way before the deadline does: the summary
-                // usually says the amount, and nothing else says the date.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: MailColumns.markGap) {
-                        paperclip
-                        amountMark
-                        deadlineMark(chip)
-                    }
-                    deadlineMark(chip)
-                    Color.clear.frame(width: 0, height: 0)
+            HStack(spacing: Space.scaled(9)) {
+                Avatar(sender: update.senderString, size: 22)
+                Text(SenderCache.resolved(update.senderString).displayName)
+                    .font(Typo.ui(12, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .layoutPriority(2)
+                if update.hasAttachments {
+                    Image(systemName: "paperclip")
+                        .font(Typo.ui(10))
+                        .foregroundStyle(Palette.inkFaintest)
                 }
+                // The abstracted one-liner carries the meaning; it truncates first.
+                Text(update.one_line)
+                    .font(Typo.rowSub)
+                    .foregroundStyle(Palette.inkDim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let amount {
+                    Label(amount, systemImage: "receipt")
+                        .font(Typo.num(11, weight: .medium))
+                        .foregroundStyle(Palette.accentInk)
+                        .labelStyle(.titleAndIcon)
+                        .layoutPriority(2)
+                }
+                if let chip {
+                    Chip(
+                        text: chip.text, tone: overdue ? Palette.danger : Palette.warn,
+                        filled: overdue
+                    )
+                    .layoutPriority(3)
+                } else if claimsDate {
+                    // Said ONLY where the tier asserts a date the row does not
+                    // carry. Most of this zone is dateless by design — live
+                    // correspondence — and stamping every one of those rows
+                    // "no due date" annotates an omission they never had.
+                    Text("no due date")
+                        .font(Typo.micro)
+                        .foregroundStyle(Palette.inkFaintest)
+                        .help(update.field_reasons?.deadline ?? "")
+                        .layoutPriority(3)
+                }
+            }
+            .padding(.horizontal, EyesRow.hPadding)
+            .padding(.vertical, Space.scaled(7))
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Hairline().padding(.horizontal, EyesRow.hPadding)
             }
         }
         .buttonStyle(.plain)
@@ -1076,104 +1109,6 @@ private struct ObligationRow: View {
                 ThreadPrefetch.shared.prefetch(update.thread_id, fresh: ThreadPrefetch.warmFresh)
                 FramePrewarmer.shared.nudge(update.thread_id)
             }
-        }
-    }
-}
-
-extension ObligationRow {
-    /// The mail's own subject, then Passband's one-liner, as ONE `Text`, so it
-    /// truncates in one place: the All mail list's split. The one-liner keeps
-    /// a darker ink here than there, because on this page it is the reason
-    /// the row exists. It stands alone when there is no subject to lead with.
-    fileprivate var words: some View {
-        let subject = MailRow.subject(update)
-        let gist = MailRow.gist(update, subject: subject)
-        let lead = Text(verbatim: subject ?? gist)
-            .font(Typo.ui(12.5, weight: .medium))
-            .foregroundStyle(Palette.ink)
-        let rest = Text(verbatim: gist)
-            .font(Typo.ui(12.5))
-            .foregroundStyle(Palette.inkDim)
-        let line = subject == nil || gist.isEmpty ? lead : Text("\(lead)\(Text(verbatim: "   "))\(rest)")
-        return line.truncationMode(.tail)
-    }
-
-    @ViewBuilder fileprivate var paperclip: some View {
-        if update.hasAttachments {
-            Image(systemName: "paperclip")
-                .font(Typo.ui(11))
-                .foregroundStyle(Palette.inkFaint)
-                .accessibilityLabel("has attachments")
-        }
-    }
-
-    @ViewBuilder fileprivate var amountMark: some View {
-        if let amount {
-            Text(amount)
-                .font(Typo.num(11.5, weight: .medium))
-                .foregroundStyle(Palette.accentInk)
-                .fixedSize()
-        }
-    }
-
-    @ViewBuilder fileprivate func deadlineMark(_ chip: Fmt.DeadlineChip?) -> some View {
-        if let chip {
-            Chip(
-                text: chip.text, tone: chip.overdue ? Palette.danger : Palette.warn,
-                filled: chip.overdue)
-        } else if claimsDate {
-            // Said ONLY where the tier asserts a date the row does not
-            // carry. Most of this zone is dateless by design — live
-            // correspondence — and stamping every one of those rows
-            // "no due date" annotates an omission they never had.
-            Text("no due date")
-                .font(Typo.micro)
-                .foregroundStyle(Palette.inkFaintest)
-                .fixedSize()
-                .help(update.field_reasons?.deadline ?? "")
-        }
-    }
-}
-
-/// A For-your-eyes row's columns, shared by its two kinds of row (mail and
-/// sealed auth mail) so they line up: avatar, sender, words, marks, time. The
-/// widths are the All mail list's (`MailColumns`), so the two lists read as
-/// one app.
-private struct EyesRowLayout<Words: View, Marks: View>: View {
-    @Environment(\.mailColumns) private var columns
-    let update: AttentionUpdate
-    @ViewBuilder let words: Words
-    @ViewBuilder let marks: Marks
-
-    var body: some View {
-        HStack(spacing: MailColumns.gap) {
-            Avatar(sender: update.senderString, size: 24)
-            Text(SenderCache.resolved(update.senderString).displayName)
-                .font(Typo.ui(12.5, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .frame(width: columns?.name ?? MailColumns.wideName, alignment: .leading)
-            words
-                .lineLimit(1)
-                .frame(minWidth: MailColumns.subjectFloor, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-            HStack(spacing: MailColumns.markGap) {
-                marks
-                Text(MailList.stamp(update.received_at))
-                    .font(Typo.ui(11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.inkFaint)
-                    .frame(width: MailColumns.time, alignment: .trailing)
-            }
-            .layoutPriority(3)
-        }
-        .padding(.horizontal, EyesRow.hPadding)
-        .padding(.vertical, EyesRow.vPadding)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        // The rule under every row, from the words' edge to the words' edge.
-        .overlay(alignment: .bottom) {
-            Hairline().padding(.horizontal, EyesRow.hPadding)
         }
     }
 }

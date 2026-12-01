@@ -1,6 +1,6 @@
 // THE SITREP RIGHT RAIL + the reading zone. Calendar / Shipments / Banking
-// / Receipts are RECORDS, not actions: they always render, empty state and all,
-// because a column that comes and goes as mail arrives is one you stop trusting.
+// / Receipts are RECORDS, not actions. The Mac's sitrep draws a section only
+// while it has a row; the empty states here are for the phone's Quick Look.
 // These records are auto-resolved out of the attention bands at ingest, so this
 // rail is their ONLY surface — clicking a row opens the underlying email.
 

@@ -14546,6 +14546,83 @@ Q0/00yfa39rgtJLa0DnOoA==
         }
     }
 
+    /// A refused batch makes no synchronous calls from the batch lane: its
+    /// jobs go back, with their attempt and their budget, for the live pass.
+    #[tokio::test]
+    async fn a_refused_batch_hands_its_jobs_to_the_live_pass() {
+        use crate::store::agent_triage::AgentTriageStore;
+        let (store, account) = store_at_cursor(Some(100));
+        let mut ids = Vec::new();
+        for index in 0..5 {
+            let raw = fixture(
+                account,
+                &format!("refused-{index}"),
+                "From: news@shop.example\r\nSubject: Sale\r\n\r\nA sale.",
+                false,
+            );
+            let parsed =
+                ingest_with_rules(&raw, &Stage1Config::default(), Utc::now(), &[], |_| false);
+            ids.push(store.ingest_message(&parsed).unwrap());
+        }
+        store.execute_batch_for_test("UPDATE agent_triage_jobs SET state='completed'");
+        for id in &ids {
+            store
+                .enqueue_agent_triage(account, *id, "migration", false)
+                .unwrap();
+        }
+        let sync_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = sync_calls.clone();
+        let app = Router::new()
+            .route(
+                "/v1/messages",
+                axum::routing::post(move || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    async { StatusCode::SERVICE_UNAVAILABLE }
+                }),
+            )
+            .route(
+                "/v1/messages/batches",
+                axum::routing::post(|| async { StatusCode::NOT_FOUND }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut engine = engine(store.clone(), account, "http://127.0.0.1:1");
+        engine.stage2_llm = Some(ResolvedLlm {
+            url,
+            api_key: "test".into(),
+            provider: Stage2Provider::Anthropic,
+        });
+        engine.batcher = crate::triage::batch::Batcher::new(
+            reqwest::Client::new(),
+            crate::triage::batch::Pacing {
+                quiet: Duration::from_millis(50),
+                poll: Duration::from_millis(10),
+                max_wait: Duration::from_secs(30),
+            },
+        );
+        assert!(engine.agent_batch_pass().await);
+        assert_eq!(sync_calls.load(Ordering::Relaxed), 0, "no burst");
+        assert!(engine.background_batcher().is_none(), "batching is off");
+        assert_eq!(engine.agent_retry_after.load(Ordering::Relaxed), 0);
+        let count = |query: &str| store.query_i64_for_test(query).unwrap();
+        assert_eq!(
+            count("SELECT COUNT(*) FROM agent_triage_jobs WHERE state='queued' AND attempts=0"),
+            5
+        );
+        assert_eq!(
+            count("SELECT COALESCE(SUM(model_calls),0) FROM wake_budget"),
+            0,
+            "the runs were refunded"
+        );
+        assert!(engine.agent_triage_pass().await, "the live pass takes them");
+        assert_eq!(
+            sync_calls.load(Ordering::Relaxed),
+            engine.config.triage.agent.concurrency
+        );
+        server.abort();
+    }
+
     #[tokio::test]
     async fn expired_provider_circuit_admits_one_probe_and_recloses() {
         let (store, account) = store_at_cursor(Some(100));

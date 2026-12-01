@@ -1266,10 +1266,27 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
             }
         }
         let rejected = crate::triage::llm::is_config_failure(&error.kind);
-        if error.model_calls == 0 || (rejected && error.model_calls == 1) {
+        let unbought = rejected || crate::triage::batch::bought_nothing(&error.kind);
+        if error.model_calls == 0 || (unbought && error.model_calls == 1) {
             let _ = self.store.refund_agent_budget(self.account_id, day, limits);
         }
-        if is_provider_outage(&error.kind) {
+        if crate::triage::batch::is_batch_failure(&error.kind) {
+            // The batch's failure, not this message's and not the provider's
+            // answer: no attempt spent and no cooldown for live triage. Off
+            // means the live pass can take the job now.
+            let wait = if self.batcher.available() {
+                self.config.triage.agent.outage_retry_secs as i64
+            } else {
+                0
+            };
+            eprintln!(
+                "squelch: triage batch failed ({}); its job is requeued",
+                error.kind
+            );
+            let until = Utc::now() + ChronoDuration::seconds(wait);
+            let _ = self.store.defer_agent_job(job, until, &error.kind);
+            self.metrics.record_agent(AgentVerdict::Retryable);
+        } else if is_provider_outage(&error.kind) {
             if rejected {
                 self.metrics.record_llm_config_failure();
             }

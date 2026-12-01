@@ -207,13 +207,14 @@ the job's lease and the ledger line differ:
   daily run caps charge a batched job exactly as before.
 - Usage books under the `stage2_batch` ledger category, priced at half the
   stage-2 rates by both cost estimators.
-- A batch not ended within `batch_wait_secs` is cancelled and its jobs are
-  retried; the leases cover that wait, so a slow batch is never reclaimed.
-  A batch's own failure (`batch_timeout`, `batch_unreachable`) retries the job
-  without opening the provider cooldown that pauses live triage.
-- An endpoint that refuses to create a batch (a 4xx: no batch route, a key not
-  allowed to batch) turns batching off until the daemon restarts, and
-  background work goes back to the live pass.
+- A batch not ended within `batch_wait_secs` is cancelled; the leases cover
+  that wait. A failed status or results read is asked again first.
+- A batch's own failure (`batch_timeout`, `batch_unreachable`) requeues its
+  jobs without spending an attempt or opening the provider cooldown that
+  pauses live triage. A result missing for one job spends that job's attempt.
+- An endpoint that refuses to create a batch, or creates one and will not let
+  the daemon read it, turns batching off until the daemon restarts. Its jobs
+  and all background work go back to the live pass at its own concurrency.
 - A daemon that stops mid-batch loses that batch; its jobs are claimed again.
 
 Through a Bifrost gateway the batch rides the same virtual key, with the

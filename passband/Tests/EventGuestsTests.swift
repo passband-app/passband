@@ -24,7 +24,7 @@ struct EventGuestsTests {
     }
     static let now = at("2026-10-05T15:40:00-07:00")
 
-    static func main() {
+    static func main() async {
         theLineIsRead()
         whatIsAnAddress()
         problemsWithTheLine()
@@ -46,6 +46,15 @@ struct EventGuestsTests {
         theWave5WireDecodes()
         thePersonCardsZoneDecodes()
         theContactCardsResearchDecodes()
+        aNameIsNeverDrawnAsTheSender()
+        researchLinksAreWhatTheyRead()
+        everyStateExplainsItself()
+        await aLateAnswerIsNotAnotherSendersCard()
+        await anAccountSwitchUnderTheCardWritesNothing()
+        await aClosedCardIsLeftAlone()
+        await lookingAgainIsTheDaemonsToOffer()
+        await aFailedRequestAsksWhatHappened()
+        await aRunIsFollowedToItsEnd()
 
         if failures > 0 {
             print("FAILED: \(failures) of \(checks) checks")
@@ -749,13 +758,367 @@ struct EventGuestsTests {
                        "checks":[{"claim":"Works at Lumen Labs","status":"not_found"}],
                        "verdict":"plausible","sources":["https://lumen.example/team"]}}
             """#
+        // That body has neither `can_run` nor `address`: an older daemon's.
         let r = try? JSONDecoder().decode(SenderResearch.self, from: Data(done.utf8))
         expect(r?.result?.verdict == .plausible, "the verdict decodes")
         expect(r?.result?.checks.first?.status == .not_found, "a check's status decodes")
         expect(r?.result?.organization.what_it_does == nil, "a null field is absent")
+        expect(r != nil && r?.can_run == nil, "no can_run decodes, as no offer")
+        expect(r?.result?.addressMatches == false, "no address decodes, as not shown")
+        let served = #"""
+            {"status":"done","available":true,"can_run":true,"researched_at":null,
+             "result":{"who":"Pat Doe.","organization":{"name":null,"website":null,"what_it_does":null,"size_hint":null},
+                       "checks":[{"claim":"Works at Lumen Labs","status":"public"}],
+                       "verdict":"plausible","sources":[],"address":"not_shown"}}
+            """#
+        let s = try? JSONDecoder().decode(SenderResearch.self, from: Data(served.utf8))
+        expect(s?.can_run == true, "can_run decodes")
+        expect(s?.result?.checks.first?.status == .publicRecord, "a public status decodes")
+        expect(s?.result?.address == "not_shown", "the address's standing decodes")
         let none = try? JSONDecoder().decode(
             SenderResearch.self, from: Data(#"{"status":"none","available":false}"#.utf8))
         expect(none != nil && none?.result == nil && none?.available == false, "nothing stored decodes")
+    }
+
+    // MARK: who is this?
+
+    static func found(
+        _ who: String = "Pat Doe leads partnerships at Lumen Labs.",
+        verdict: SenderResearch.Verdict = .verified, address: String? = nil,
+        website: String? = nil, sources: [String] = []
+    ) -> SenderResearch.Result {
+        .init(
+            who: who,
+            organization: .init(name: "Lumen Labs", website: website),
+            checks: [
+                .init(claim: "Works at Lumen Labs", status: .confirmed),
+                .init(claim: "Spoke at a conference", status: .contradicted),
+            ],
+            verdict: verdict, sources: sources, address: address)
+    }
+
+    /// A green check says the SENDER is confirmed, so it needs the daemon's
+    /// word that the address matches. The model's verdict is not that.
+    static func aNameIsNeverDrawnAsTheSender() {
+        let verdicts: [SenderResearch.Verdict] = [.verified, .plausible, .unverified, .suspicious]
+        for verdict in verdicts {
+            for address in [nil, "not_shown", "something_new"] {
+                let r = found(verdict: verdict, address: address)
+                expect(!r.addressMatches, "\(verdict) \(address ?? "nil") is not a match")
+                expect(r.shownVerdict != .verified, "nor labelled one")
+                expect(
+                    r.checks.map(r.shownStatus) == [.publicRecord, .contradicted],
+                    "nor drawn as confirmed, and a contradiction stays one")
+            }
+            let r = found(verdict: verdict, address: "domain_match")
+            expect(r.addressMatches == (verdict == .verified), "a match needs both")
+        }
+        let match = found(address: "domain_match")
+        expect(match.shownVerdict == .verified, "a match is labelled")
+        expect(match.checks.map(match.shownStatus) == [.confirmed, .contradicted], "and drawn")
+    }
+
+    static func researchLinksAreWhatTheyRead() {
+        let r = found(
+            website: "https://bigbank.example@gmail.com/login",
+            sources: [
+                "https://lumen.example/team", "https://:secret@lumen.example/",
+                "javascript:alert(1)", "https://lumen.example/team", "not a url",
+                "http://lumen.example/about",
+            ])
+        expect(
+            r.links.map(\.absoluteString)
+                == ["https://lumen.example/team", "http://lumen.example/about"],
+            "only plain http(s) links, each once: \(r.links)")
+    }
+
+    static func everyStateExplainsItself() {
+        for status in ["unavailable", "paused", "failed", "capped"] {
+            expect(SenderResearchText.message(status) != nil, "\(status) says why")
+        }
+        for status in ["none", "queued", "done", "running"] {
+            expect(SenderResearchText.message(status) == nil, "\(status) needs no words")
+        }
+        let copy =
+            ["unavailable", "paused", "failed", "capped"].compactMap(SenderResearchText.message)
+            + [
+                SenderResearchText.addressNotShown, SenderResearchText.aboutTheName,
+                SenderResearchText.couldNotLookUp, SenderResearchText.stillRunning,
+            ]
+            + [SenderResearch.Verdict.verified, .plausible, .unverified, .suspicious].flatMap {
+                [SenderResearchText.verdict($0), SenderResearchText.verdictHelp($0)]
+            }
+            + [SenderResearch.CheckStatus.confirmed, .contradicted, .not_found, .publicRecord]
+            .map(SenderResearchText.checkHelp)
+        for line in copy {
+            expect(!line.contains("\u{2013}") && !line.contains("\u{2014}"), "no dash: \(line)")
+        }
+    }
+
+    /// The daemon as the card sees it. Each call takes the next answer for
+    /// its verb and address; `nil` is a request that failed. An address in
+    /// `held` waits to be let go, like a slow request.
+    @MainActor
+    final class Daemon {
+        struct Down: Error {}
+        var reads: [String: [SenderResearch?]] = [:]
+        var runs: [String: [SenderResearch?]] = [:]
+        var held: Set<String> = []
+        var waiting = 0
+        var readCount = 0
+        var runCount = 0
+        var scope = SenderLookup.Scope(epoch: 1, account: nil)
+
+        /// Deliberately deaf to cancellation, as an answer already on its way
+        /// is: only the lookup's own checks stand between it and the card.
+        private func answer(_ queue: SenderResearch??, _ addr: String) async throws
+            -> SenderResearch
+        {
+            waiting += 1
+            while held.contains(addr) { await Task.yield() }
+            waiting -= 1
+            guard let answer = queue ?? nil else { throw Down() }
+            return answer
+        }
+
+        /// The last answer of a script repeats.
+        private func next(_ script: inout [SenderResearch?]) -> SenderResearch?? {
+            script.count > 1 ? script.removeFirst() : script.first
+        }
+
+        func read(_ addr: String) async throws -> SenderResearch {
+            readCount += 1
+            return try await answer(next(&reads[addr, default: []]), addr)
+        }
+
+        func run(_ addr: String) async throws -> SenderResearch {
+            runCount += 1
+            return try await answer(next(&runs[addr, default: []]), addr)
+        }
+
+        func lookup() -> SenderLookup {
+            SenderLookup(
+                door: .init(
+                    read: { try await self.read($0) }, run: { try await self.run($0) },
+                    wait: { await Task.yield() }, scope: { self.scope }))
+        }
+
+        func subject(_ addr: String) -> SenderLookup.Subject {
+            .init(scope: scope, address: addr)
+        }
+
+        /// Until a request is held at the door.
+        func reached() async { while waiting == 0 { await Task.yield() } }
+        /// Until nothing is.
+        func drained() async {
+            while waiting > 0 { await Task.yield() }
+            for _ in 0..<20 { await Task.yield() }
+        }
+    }
+
+    static func state(
+        _ status: String, _ result: SenderResearch.Result? = nil, canRun: Bool? = true,
+        at: String? = nil
+    ) -> SenderResearch {
+        .init(
+            status: status, available: true, can_run: canRun, researched_at: at, result: result)
+    }
+
+    /// A slow answer for one sender arrives after the card moved to another:
+    /// neither a click's nor the first read's is written, and the new card
+    /// is not left looking busy.
+    @MainActor
+    static func aLateAnswerIsNotAnotherSendersCard() async {
+        let pat = "pat@lumen.example"
+        let sam = "sam@other.example"
+        for clicked in [true, false] {
+            let daemon = Daemon()
+            daemon.reads = [pat: [state("none")], sam: [state("none")]]
+            daemon.runs = [pat: [state("done", found())]]
+            let lookup = daemon.lookup()
+            if clicked {
+                lookup.open(daemon.subject(pat))
+                await lookup.task?.value
+                daemon.held = [pat]
+                lookup.lookUp()
+                expect(lookup.isRunning, "the click shows")
+            } else {
+                daemon.reads[pat] = [state("done", found())]
+                daemon.held = [pat]
+                lookup.open(daemon.subject(pat))
+            }
+            await daemon.reached()
+            expect(lookup.research(for: daemon.subject(sam)) == nil, "never drawn as another's")
+            lookup.open(daemon.subject(sam))
+            await lookup.task?.value
+            expect(!lookup.isRunning, "the new card is not busy")
+            daemon.held = []
+            await daemon.drained()
+            let shown = lookup.research(for: daemon.subject(sam))
+            expect(shown?.status == "none" && shown?.result == nil, "the late answer is dropped")
+            expect(lookup.research(for: daemon.subject(pat)) == nil, "and nothing is kept of it")
+            expect(!lookup.isRunning && lookup.message == nil, "nor any sign of it")
+        }
+    }
+
+    /// The same address in another account is another card, and the account
+    /// can change before the card is told.
+    @MainActor
+    static func anAccountSwitchUnderTheCardWritesNothing() async {
+        let pat = "pat@lumen.example"
+        let switches: [(SenderLookup.Scope) -> SenderLookup.Scope] = [
+            { .init(epoch: $0.epoch + 1, account: $0.account) },
+            { .init(epoch: $0.epoch, account: UUID()) },
+        ]
+        for move in switches {
+            for failing in [false, true] {
+                let daemon = Daemon()
+                daemon.reads = [pat: [state("none")]]
+                daemon.runs = [pat: [failing ? nil : state("done", found())]]
+                let lookup = daemon.lookup()
+                let before = daemon.subject(pat)
+                lookup.open(before)
+                await lookup.task?.value
+                daemon.held = [pat]
+                lookup.lookUp()
+                await daemon.reached()
+                daemon.scope = move(daemon.scope)
+                daemon.held = []
+                await daemon.drained()
+                expect(lookup.research(for: before)?.result == nil, "not written")
+                expect(lookup.message == nil, "nor its failure")
+                expect(daemon.readCount == 1, "and the new daemon is not asked about it")
+                expect(lookup.research(for: daemon.subject(pat)) == nil, "nor drawn in the new world")
+                // Told at last, the card starts over and works.
+                lookup.open(daemon.subject(pat))
+                await lookup.task?.value
+                expect(!lookup.isRunning, "not left busy")
+                expect(lookup.research(for: daemon.subject(pat))?.status == "none", "read afresh")
+            }
+        }
+        // A click in the gap starts nothing.
+        let daemon = Daemon()
+        daemon.reads = [pat: [state("none")]]
+        let lookup = daemon.lookup()
+        lookup.open(daemon.subject(pat))
+        await lookup.task?.value
+        daemon.scope.epoch += 1
+        lookup.lookUp()
+        expect(!lookup.isRunning && daemon.runCount == 0, "no lookup in an account not shown")
+    }
+
+    @MainActor
+    static func aClosedCardIsLeftAlone() async {
+        let pat = "pat@lumen.example"
+        let daemon = Daemon()
+        daemon.reads = [pat: [state("none")]]
+        daemon.runs = [pat: [state("done", found())]]
+        let lookup = daemon.lookup()
+        lookup.open(daemon.subject(pat))
+        await lookup.task?.value
+        daemon.held = [pat]
+        lookup.lookUp()
+        await daemon.reached()
+        let task = lookup.task
+        lookup.close()
+        expect(task?.isCancelled == true, "its work is cancelled")
+        daemon.held = []
+        await daemon.drained()
+        expect(lookup.research(for: daemon.subject(pat)) == nil && !lookup.isRunning, "and unwritten")
+    }
+
+    /// "Look again" is offered on the daemon's word alone, and a refusal to
+    /// run never takes away the result on screen.
+    @MainActor
+    static func lookingAgainIsTheDaemonsToOffer() async {
+        let pat = "pat@lumen.example"
+        let opened = { @MainActor (state: SenderResearch, daemon: Daemon) async -> SenderLookup in
+            daemon.reads = [pat: [state]]
+            let lookup = daemon.lookup()
+            lookup.open(daemon.subject(pat))
+            await lookup.task?.value
+            return lookup
+        }
+        for (canRun, offered) in [(true, true), (false, false), (nil, false)] as [(Bool?, Bool)] {
+            let lookup = await opened(state("done", found(), canRun: canRun), Daemon())
+            expect(lookup.canLookAgain == offered, "can_run \(String(describing: canRun))")
+        }
+        let first = await opened(state("none"), Daemon())
+        expect(!first.canLookAgain, "nothing to look at again")
+
+        for refusal in ["capped", "paused"] {
+            let daemon = Daemon()
+            let lookup = await opened(state("done", found("Old.")), daemon)
+            daemon.runs = [pat: [state(refusal, canRun: false)]]
+            lookup.lookUp()
+            expect(!lookup.canLookAgain, "not while one runs")
+            await lookup.task?.value
+            let shown = lookup.research(for: daemon.subject(pat))
+            expect(shown?.result?.who == "Old.", "\(refusal) keeps the result")
+            expect(lookup.message == SenderResearchText.message(refusal), "and says why")
+            expect(!lookup.canLookAgain, "and stops offering")
+        }
+    }
+
+    /// A failed request says nothing about the lookup, which the daemon
+    /// carries on with: ask, and follow or show what is there. With nothing
+    /// there, say so, and leave the button.
+    @MainActor
+    static func aFailedRequestAsksWhatHappened() async {
+        let pat = "pat@lumen.example"
+        let after = { @MainActor (before: SenderResearch, reads: [SenderResearch?]) async
+            -> (SenderLookup, SenderResearch?) in
+            let daemon = Daemon()
+            daemon.reads = [pat: [before]]
+            daemon.runs = [pat: [nil]]
+            let lookup = daemon.lookup()
+            lookup.open(daemon.subject(pat))
+            await lookup.task?.value
+            daemon.reads = [pat: reads]
+            lookup.lookUp()
+            await lookup.task?.value
+            expect(!lookup.isRunning, "not left busy")
+            return (lookup, lookup.research(for: daemon.subject(pat)))
+        }
+        let none = state("none")
+        let running = state("running", canRun: false)
+        let done = state("done", found("New."), canRun: false, at: "2026-06-02T00:00:00Z")
+
+        var (lookup, shown) = await after(none, [running, nil, running, done])
+        expect(shown?.result?.who == "New." && lookup.message == nil, "a run is followed")
+        (lookup, shown) = await after(none, [done])
+        expect(shown?.result?.who == "New." && lookup.message == nil, "a result is shown")
+        for reads in [[none], [nil]] as [[SenderResearch?]] {
+            (lookup, shown) = await after(none, reads)
+            expect(lookup.message == SenderResearchText.couldNotLookUp, "otherwise it says so")
+            expect(shown?.status == "none" && shown?.available == true, "and keeps the button")
+        }
+        let old = state("done", found("Old."), at: "2026-01-01T00:00:00Z")
+        (lookup, shown) = await after(old, [old])
+        expect(lookup.message == SenderResearchText.couldNotLookUp, "the old result is not news")
+        expect(shown?.result?.who == "Old." && lookup.canLookAgain, "and it stays, to try again")
+    }
+
+    /// A run already in flight when the card opens ends in its result, and
+    /// one that never ends stops the spinner and the polling.
+    @MainActor
+    static func aRunIsFollowedToItsEnd() async {
+        let pat = "pat@lumen.example"
+        let daemon = Daemon()
+        let running = state("running", canRun: false)
+        daemon.reads = [pat: [running, running, state("done", found(), canRun: false)]]
+        let lookup = daemon.lookup()
+        lookup.open(daemon.subject(pat))
+        await lookup.task?.value
+        expect(lookup.research(for: daemon.subject(pat))?.result != nil, "followed")
+
+        daemon.reads = [pat: [running]]
+        daemon.readCount = 0
+        lookup.open(daemon.subject(pat))
+        await lookup.task?.value
+        expect(daemon.readCount == SenderLookup.maxPolls + 1, "no more than its polls")
+        expect(!lookup.isRunning, "the spinner stops")
+        expect(lookup.message == SenderResearchText.stillRunning, "and says why")
     }
 
     static func expect(_ cond: Bool, _ what: String) {

@@ -214,7 +214,9 @@ run_suite event-proposal \
 # whose save would tell anyone, that `notify` is true only from a control
 # that says so, the bodies on the wire (the whole list on a patch, nothing
 # from a closed line), the delete question by count, a guest's local time,
-# and the wave-5 wire decoding.
+# and the wave-5 wire decoding. Also the contact card: its zone, and "Who is
+# this?" (what it may say of an address, and that a late answer is never
+# written onto another sender's card or another account's).
 run_suite event-guests \
   Sources/Passband/Model/SubjectText.swift \
   Sources/Passband/Model/WireTypes.swift \
@@ -224,6 +226,7 @@ run_suite event-guests \
   Sources/Passband/Lib/EventDraft.swift \
   Sources/Passband/Lib/TitleParse.swift \
   Sources/Passband/Lib/EventGuests.swift \
+  Sources/Passband/Lib/SenderLookup.swift \
   Tests/EventGuestsTests.swift
 
 # Drag to create on the day column: a press and a drag become a span of time.

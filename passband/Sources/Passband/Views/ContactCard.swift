@@ -135,11 +135,11 @@ private struct ContactCard: View {
 
     @State private var phase: Phase = .loading
     @State private var copied = false
-    /// "Who is this?": what sender research has on them. `nil` hides the
-    /// section (an older daemon, a failed read, or the owner's own card).
-    @State private var research: SenderResearch?
-    /// A lookup the owner started from this card is in flight.
-    @State private var researching = false
+    #if os(macOS)
+        /// "Who is this?": what sender research has on them, and any lookup
+        /// this card started (Lib/SenderLookup.swift).
+        @State private var lookup = SenderLookup(door: .live)
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
@@ -149,7 +149,7 @@ private struct ContactCard: View {
             #if os(macOS)
                 // Shown when there is something to show or something to do:
                 // a daemon with no web search and nothing stored has neither.
-                if let research, person?.is_self != true,
+                if let research = lookup.research(for: subject), person?.is_self != true,
                     research.available || research.result != nil || research.status == "running"
                 {
                     Hairline()
@@ -167,7 +167,8 @@ private struct ContactCard: View {
         #endif
         .task(id: who.address) { await load() }
         #if os(macOS)
-            .task(id: who.address) { await loadResearch() }
+            .task(id: subject) { lookup.open(subject) }
+            .onDisappear { lookup.close() }
         #endif
     }
 
@@ -378,7 +379,9 @@ private struct ContactCard: View {
         /// Sender research: whether a stranger is who they say they are, from
         /// a web search the daemon ran. Every word of it is a model's reading
         /// of the web, so it is shown as a lead: a verdict chip, one line,
-        /// the claims it checked, and where it looked.
+        /// the claims it checked, and where it looked. When the daemon has
+        /// not tied this address to the organization, that comes first, and
+        /// the rest is headed and drawn as being about who they NAME.
         @ViewBuilder
         private func whoIsThis(_ r: SenderResearch) -> some View {
             VStack(alignment: .leading, spacing: Space.s8) {
@@ -387,16 +390,16 @@ private struct ContactCard: View {
                         .font(Typo.sectionLabel)
                         .foregroundStyle(Palette.inkFaint)
                         .textCase(.uppercase)
-                    if let result = r.result, !researching {
+                    if let verdict = r.result?.shownVerdict, !lookup.isRunning {
                         Chip(
-                            text: verdictLabel(result.verdict), tone: verdictTone(result.verdict),
-                            symbol: verdictSymbol(result.verdict)
+                            text: SenderResearchText.verdict(verdict), tone: verdictTone(verdict),
+                            symbol: verdictSymbol(verdict)
                         )
-                        .help(verdictHelp(result.verdict))
+                        .help(SenderResearchText.verdictHelp(verdict))
                     }
                     Spacer(minLength: 0)
                 }
-                if researching || r.status == "running" {
+                if lookup.isRunning {
                     HStack(spacing: Space.s8) {
                         ProgressView().controlSize(.small)
                         Text("Looking them up")
@@ -406,17 +409,35 @@ private struct ContactCard: View {
                     .frame(maxWidth: .infinity, minHeight: Space.scaled(28), alignment: .leading)
                 } else if let result = r.result {
                     researched(result, at: r.researched_at)
-                } else {
-                    notResearched(r)
+                } else if let message = lookup.message {
+                    quiet(message)
+                    // A state of the daemon's explains itself; a click that
+                    // failed on the way leaves the button to try again.
+                    if r.available, SenderResearchText.message(r.status) == nil,
+                        r.status != "running"
+                    {
+                        lookUpButton
+                    }
+                } else if r.available {
+                    lookUpButton
                 }
             }
         }
 
         @ViewBuilder
         private func researched(_ result: SenderResearch.Result, at: String?) -> some View {
+            if !result.addressMatches {
+                Text(SenderResearchText.addressNotShown)
+                    .font(CardMetrics.body)
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(SenderResearchText.aboutTheName)
+                    .font(CardMetrics.detail)
+                    .foregroundStyle(CardMetrics.detailInk)
+            }
             Text(result.who)
                 .font(CardMetrics.body)
-                .foregroundStyle(Palette.ink)
+                .foregroundStyle(result.addressMatches ? Palette.ink : Palette.inkDim)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             if let org = result.organization.name {
@@ -428,10 +449,11 @@ private struct ContactCard: View {
                 VStack(alignment: .leading, spacing: Space.s4) {
                     // By position: two checks may word the same claim.
                     ForEach(Array(result.checks.enumerated()), id: \.offset) { _, check in
+                        let status = result.shownStatus(check)
                         HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
-                            Image(systemName: checkSymbol(check.status))
+                            Image(systemName: checkSymbol(status))
                                 .font(Typo.ui(10, weight: .semibold))
-                                .foregroundStyle(checkTone(check.status))
+                                .foregroundStyle(checkTone(status))
                                 .frame(width: Space.scaled(12))
                             Text(check.claim)
                                 .font(CardMetrics.body)
@@ -439,11 +461,11 @@ private struct ContactCard: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }
-                        .help(checkHelp(check.status))
+                        .help(SenderResearchText.checkHelp(status))
                     }
                 }
             }
-            let links = researchLinks(result)
+            let links = result.links
             if !links.isEmpty {
                 HStack(spacing: Space.s10) {
                     ForEach(links, id: \.self) { url in
@@ -468,48 +490,33 @@ private struct ContactCard: View {
             Text(researchFootnote(at))
                 .font(CardMetrics.detail)
                 .foregroundStyle(CardMetrics.detailInk)
+            if let message = lookup.message { quiet(message) }
+            if lookup.canLookAgain {
+                Button("Look again") { lookup.lookUp() }
+                    .font(CardMetrics.detail)
+                    .buttonStyle(.textAction)
+                    .help("This is from a while ago. Search the web for them again.")
+            }
         }
 
-        @ViewBuilder
-        private func notResearched(_ r: SenderResearch) -> some View {
-            switch r.status {
-            case "unavailable":
-                quiet("Looking people up isn't available on this setup.")
-            case "failed":
-                quiet("Couldn't look them up. Try again in a few minutes.")
-            case "capped":
-                quiet("That's all the lookups for today. Try again tomorrow.")
-            default:
-                if r.available {
-                    Button(action: runResearch) {
-                        Label("Look them up", systemImage: "magnifyingglass")
-                    }
-                    .font(CardMetrics.body)
-                    .buttonStyle(.textAction)
-                    .help(
-                        "Search the web to check who they say they are. Only their name, address and claimed role are searched, never your mail."
-                    )
-                }
+        private var lookUpButton: some View {
+            Button {
+                lookup.lookUp()
+            } label: {
+                Label("Look them up", systemImage: "magnifyingglass")
             }
+            .font(CardMetrics.body)
+            .buttonStyle(.textAction)
+            .help(
+                "Search the web to check who they say they are. Only their name, address, and claimed role and organization are searched, never your mail."
+            )
         }
 
         private func quiet(_ text: String) -> some View {
             Text(text)
                 .font(CardMetrics.body)
                 .foregroundStyle(Palette.inkFaint)
-        }
-
-        /// The organization's own site first, then the pages the checks rest
-        /// on; http(s) only, each once.
-        private func researchLinks(_ result: SenderResearch.Result) -> [URL] {
-            var out: [URL] = []
-            for raw in [result.organization.website].compactMap({ $0 }) + result.sources {
-                guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
-                    scheme == "https" || scheme == "http", !out.contains(url)
-                else { continue }
-                out.append(url)
-            }
-            return Array(out.prefix(4))
+                .fixedSize(horizontal: false, vertical: true)
         }
 
         private func researchFootnote(_ at: String?) -> String {
@@ -517,34 +524,10 @@ private struct ContactCard: View {
             return "\(when) from a web search. A lead, not proof."
         }
 
-        private func verdictLabel(_ v: SenderResearch.Verdict) -> String {
-            switch v {
-            case .verified: "org domain matches"
-            case .plausible: "plausible"
-            case .unverified: "unverified"
-            case .suspicious: "suspicious"
-            }
-        }
-
-        /// What each verdict does and does not say. `verified` is held by the
-        /// daemon to: a search ran, a source backs a claim, and their address
-        /// is on the organization's own domain. It says nothing more about
-        /// who wrote the mail.
-        private func verdictHelp(_ v: SenderResearch.Verdict) -> String {
-            switch v {
-            case .verified:
-                "Their address is on the organization's own domain and a source backs a claim. It doesn't prove who wrote this."
-            case .plausible: "What they say fits what the search found, but nothing confirms it."
-            case .unverified: "The search found nothing to back what they say."
-            case .suspicious: "Something the search found disagrees with what they say."
-            }
-        }
-
         private func verdictTone(_ v: SenderResearch.Verdict) -> Color {
             switch v {
             case .verified: Palette.positive
-            case .plausible: Palette.accent
-            case .unverified: Palette.inkFaint
+            case .plausible, .unverified: Palette.inkFaint
             case .suspicious: Palette.danger
             }
         }
@@ -560,6 +543,7 @@ private struct ContactCard: View {
         private func checkSymbol(_ s: SenderResearch.CheckStatus) -> String {
             switch s {
             case .confirmed: "checkmark.circle"
+            case .publicRecord: "magnifyingglass"
             case .contradicted: "xmark.circle"
             case .not_found: "questionmark.circle"
             }
@@ -568,59 +552,14 @@ private struct ContactCard: View {
         private func checkTone(_ s: SenderResearch.CheckStatus) -> Color {
             switch s {
             case .confirmed: Palette.positive
+            case .publicRecord: Palette.inkFaint
             case .contradicted: Palette.danger
             case .not_found: Palette.inkFaintest
             }
         }
 
-        private func checkHelp(_ s: SenderResearch.CheckStatus) -> String {
-            switch s {
-            case .confirmed: "A source supports this"
-            case .contradicted: "A source disagrees with this"
-            case .not_found: "Nothing found either way"
-            }
-        }
-
-        private func loadResearch() async {
-            research = nil
-            do {
-                let r = try await APIClient.shared.senderResearch(who.address)
-                research = r
-                try await follow(r)
-            } catch {
-                // An older daemon (404), a failed read, or the card closed:
-                // no section.
-            }
-        }
-
-        /// A lookup already running (one triage started, or a click that
-        /// found one in flight): check back while the card is open, for as
-        /// long as a lookup can take. The daemon reports a run that never
-        /// finished as nothing once it is stale, which ends the loop too.
-        private func follow(_ first: SenderResearch) async throws {
-            var r = first
-            var polls = 0
-            while r.status == "running", polls < 30 {
-                try await Task.sleep(for: .seconds(4))
-                r = try await APIClient.shared.senderResearch(who.address)
-                research = r
-                polls += 1
-            }
-        }
-
-        private func runResearch() {
-            guard !researching else { return }
-            researching = true
-            Task {
-                defer { researching = false }
-                guard let r = try? await APIClient.shared.runSenderResearch(who.address) else {
-                    return
-                }
-                research = r
-                // An automatic run was already in flight: the click paid
-                // nothing and waits for that one.
-                try? await follow(r)
-            }
+        private var subject: SenderLookup.Subject {
+            .init(scope: SenderLookup.Scope.live, address: who.address)
         }
     #endif
 
@@ -750,3 +689,21 @@ private struct ContactCard: View {
         }
     }
 }
+
+#if os(macOS)
+    extension SenderLookup.Scope {
+        @MainActor fileprivate static var live: Self {
+            .init(epoch: AppStore.shared.epoch, account: AccountManager.shared.activeId)
+        }
+    }
+
+    extension SenderLookup.Door {
+        @MainActor fileprivate static var live: Self {
+            .init(
+                read: { try await APIClient.shared.senderResearch($0) },
+                run: { try await APIClient.shared.runSenderResearch($0) },
+                wait: { try? await Task.sleep(for: .seconds(4)) },
+                scope: { .live })
+        }
+    }
+#endif

@@ -412,7 +412,7 @@ actor FixtureAPI {
             ])
         case ("GET", "/client/person/research"), ("POST", "/client/person/research"):
             // The fixture daemon has no model: nothing to look anyone up with.
-            data = try json(["status": "none", "available": false])
+            data = try json(["status": "none", "available": false, "can_run": false])
         case ("GET", "/client/drafts"):
             // Newest first, like the daemon. `forwards=1` is not consulted:
             // there is no older app in the fixture inbox to hide forwards from.

@@ -3303,6 +3303,9 @@ struct SenderResearch: Codable, Sendable, Equatable {
     }
     enum CheckStatus: String, Codable, Sendable {
         case confirmed, contradicted, not_found
+        /// A source says it about the person or organization NAMED; nothing
+        /// ties the sender's address to them.
+        case publicRecord = "public"
     }
     struct Organization: Codable, Sendable, Equatable {
         var name: String?
@@ -3320,13 +3323,21 @@ struct SenderResearch: Codable, Sendable, Equatable {
         var checks: [Check]
         var verdict: Verdict
         var sources: [String]
+        /// The daemon's own word on the ADDRESS, never the model's:
+        /// `domain_match`, or `not_shown`. Absent reads as not shown.
+        var address: String?
     }
 
-    /// `none`, `queued`, `running`, `done`, `unavailable`, `failed`, or
-    /// `capped` (today's lookups are spent).
+    /// `none`, `queued`, `running`, `done`, `unavailable`, `failed`,
+    /// `capped` (today's lookups are spent) or `paused` (for up to an hour
+    /// after the daemon's model endpoint refused one).
     var status: String
     /// Whether this daemon can run research at all.
     var available: Bool
+    /// Whether asking now would run a NEW lookup: the stored result has
+    /// expired, and no cap or pause is in the way. Absent from an older
+    /// daemon, and then there is no offer to look again.
+    var can_run: Bool?
     var researched_at: String?
     var result: Result?
 }

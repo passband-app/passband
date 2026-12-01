@@ -46,6 +46,8 @@ const BURIED: Array<[sender: string, subject: string, snippet: string]> = [
   ["Jamie Chen", "A quick decision before Friday", "Hey! Two options for the offsite venue, I need your pick by Friday so we can hold the date..."],
   ["Parkline Properties", "Lease renewal: signature needed", "Your renewal packet is ready. Please review and sign by September 23 to lock in your current rate..."],
   ["ExFed", "Your package is out for delivery", "Keychron Q1 Max. Scheduled delivery: today by 8:00 PM. Track your package for live updates..."],
+  ["Harbor Water", "Your bill is ready: $64.18", "Amount due Monday. Autopay is off for this account, so this bill will not be paid unless you..."],
+  ["Nora Vale", "Two clauses in the draft", "I marked up sections 3 and 7. Can you take a look before I send it on? I think the second one..."],
   ["Dr. Ortiz's Office", "Please confirm Thursday's appointment", "Reply C to confirm your appointment on Thursday at 2:30 PM, or call us to reschedule..."],
 ];
 
@@ -313,13 +315,22 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 /* THE AFTER: a fake screenshot of the sitrep, built in HTML rather than shipped
    as a PNG so it stays sharp at every size and every word in it is real text.
 
-   Measured off the real app (the practice board, shot at 1440pt) and written
-   in the app's own POINTS: every "Npt" below is rewritten to a multiple of
-   --pt, which is the window's width over the width the mock is laid out at (1040pt, about the app's smallest window).
+   Measured off the real app (the sitrep's fixture board, shot at 1320pt) and
+   written in the app's own POINTS: every "Npt" below is rewritten to a
+   multiple of --pt, which is the window's width over the width the mock is
+   laid out at (1040pt, about the app's smallest window).
    So the mock is the app at one fixed layout, scaled as a picture would be,
    rather than a web page that reflows into something the app never draws.
    Colours are sampled from the same shot. */
-.pb-after .pb-window { background: #101826; }
+.pb-after .pb-window { background: var(--head); }
+/* THE WINDOW'S GROUNDS. A page between two sidebars cut from one material.
+   Night is the Mac's own: neutral charcoal, smoked steel and the softer
+   accent, whatever the page around the window is wearing. The peach is the
+   For your eyes count's alone. */
+.pb-shot { --head: #1C1E20; --ground: linear-gradient(#1C1D1F, #181B1B); --sidebar: linear-gradient(#2A2E36, #282D33);
+  --rail-on: #313C46; --hair: rgba(255, 255, 255, 0.1); --hair-strong: rgba(255, 255, 255, 0.18);
+  --accent: #58A8D6; --accent-ink: #8FCBEC; --pill: rgba(88, 168, 214, 0.1); --well: rgba(255, 255, 255, 0.05);
+  --band: rgba(255, 163, 94, 0.22); --band-ink: #FFC59A; --band-lit: #FFC59A; }
 /* THE SHOT: the window plus the two things that float over it. It is the
    container the points are measured against, so the login code panel can hang
    off the window's bottom edge and still be drawn in the same points. */
@@ -327,56 +338,68 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 .pb-app { --pt: calc(100cqw / 1040); }
 .pb-app { position: relative; display: grid; grid-template-columns: 60pt minmax(0, 1fr);
   grid-template-rows: 40pt minmax(0, 1fr); height: 720pt; font-size: 12pt; color: var(--ink); line-height: 1.25; }
-.pb-app-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14pt; padding: 0 18pt 0 16pt; }
-.pb-lights { display: flex; gap: 8pt; }
-.pb-lights i { width: 12pt; height: 12pt; border-radius: 50%; background: #ec6a5e; }
+.pb-app-bar { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 18pt 0 9pt; }
+.pb-lights { display: flex; gap: 9pt; }
+.pb-lights i { width: 14pt; height: 14pt; border-radius: 50%; background: #ec6a5e; }
 .pb-lights i:nth-child(2) { background: #f4bf4f; } .pb-lights i:nth-child(3) { background: #61c554; }
-.pb-app-title { display: flex; align-items: baseline; gap: 7pt; margin-left: 12pt; }
+/* On the page's gutter, the line every title and row below starts on. */
+.pb-app-title { display: flex; align-items: baseline; gap: 7pt; margin-left: 15pt; }
 .pb-app-title b { font-family: var(--serif); font-weight: 500; font-size: 19pt; }
 .pb-app-title small { font-size: 10pt; font-weight: 500; letter-spacing: 0.06em; color: var(--faintest); }
 /* Compose and search, at the bar's right end. */
 .pb-app-tools { margin-left: auto; display: flex; align-items: center; gap: 2pt; color: var(--faint); }
 .pb-app-tools span { width: 30pt; height: 30pt; display: grid; place-items: center; }
-.pb-app-tools svg { width: 17pt; height: 17pt; }
-/* The rail: three destinations on the digit keys, then the discovery ring,
-   a hairline, and the account's own group. Rules and Groups live in Settings. */
-.pb-side { background: #0c131e; border-right: 1px solid #1b2636; border-top-right-radius: 12pt;
+.pb-app-tools svg { width: 20pt; height: 20pt; }
+/* The rail: the destinations on the digit keys, then a hairline and the
+   account's own group. It hangs under the top bar with one round shoulder,
+   and its hairline follows the curve. */
+.pb-side { background: var(--sidebar); border-right: 1px solid var(--hair); border-top: 1px solid var(--hair);
+  border-top-right-radius: 12pt;
   display: flex; flex-direction: column; align-items: center; gap: 6pt; padding: 10pt 0; }
-.pb-side span { width: 44pt; height: 36pt; display: grid; place-items: center; border-radius: 11pt; color: #9aa6b6; }
-.pb-side span.on { background: rgba(78, 155, 234, 0.26); color: var(--accent); }
-.pb-side span.up { color: var(--accent); }
-.pb-side svg { width: 17pt; height: 17pt; }
+.pb-side span { width: 44pt; height: 36pt; display: grid; place-items: center; border-radius: 10pt; color: var(--dim); }
+.pb-side span.on { background: var(--rail-on); color: var(--accent); }
+.pb-side svg { width: 21pt; height: 21pt; }
 .pb-side .pb-side-gap { flex: 1; }
 .pb-side hr { width: 22pt; height: 0; margin: 4pt 0; border: 0; border-top: 1px solid var(--hair-strong); }
 .pb-side .pb-me { width: 26pt; height: 26pt; margin-top: 5pt; border-radius: 50%; overflow: hidden;
   display: block; box-shadow: inset 0 0 0 0.5pt rgba(255, 255, 255, 0.12); }
 .pb-side .pb-me { object-fit: cover; }
-.pb-page { padding: 0 24pt 0; display: grid; grid-template-columns: minmax(0, 1fr) 306pt;
-  column-gap: 18pt; align-items: start; align-content: start; }
-.pb-dash-hero { grid-column: 1 / -1; padding: 20pt 4pt 18pt; }
-.pb-dash-hero small { display: block; font-size: 10pt; font-weight: 500; letter-spacing: 0.12em;
-  text-transform: uppercase; color: var(--accent); margin-bottom: 7pt; }
-.pb-dash-hero b { position: relative; display: inline-block; font-family: var(--serif); font-weight: 500;
-  font-size: 38pt; letter-spacing: -0.01em; line-height: 1.08; }
-.pb-col { display: flex; flex-direction: column; gap: 16pt; min-width: 0; }
-.pb-zone { position: relative; border-radius: 18pt; padding: 12pt 12pt 10pt; background: #152234;
-  box-shadow: inset 0 0 0 0.75pt #24374f; }
-.pb-zone-h { display: flex; align-items: center; gap: 8pt; padding: 0 4pt 10pt; font-size: 13pt; font-weight: 600; }
-.pb-zone-h svg { width: 14pt; height: 14pt; color: var(--zone, var(--accent)); flex: none; }
+/* THE PAGE: the headline across the top, ruled off; under it the mail, and
+   the records sidebar hanging from that rule to the window's foot. */
+.pb-page { display: grid; grid-template-columns: minmax(0, 1fr) 306pt;
+  grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+.pb-dash-hero { grid-column: 1 / -1; padding: 10pt 24pt 16pt; border-bottom: 1px solid var(--hair); }
+.pb-dash-hero small { display: block; font-size: 10pt; font-weight: 500; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--accent); margin-bottom: 2pt; }
+.pb-dash-hero b { display: block; font-family: var(--serif); font-weight: 500;
+  font-size: 28pt; letter-spacing: -0.01em; line-height: 1.2; }
+.pb-col { display: flex; flex-direction: column; gap: 24pt; min-width: 0; padding: 14pt 24pt 0; background: var(--ground); }
+.pb-zone-h { display: flex; align-items: center; gap: 8pt; min-height: 19pt; padding-bottom: 10pt;
+  font-size: 13pt; font-weight: 600; }
+.pb-zone-h svg { width: 17pt; height: 17pt; color: var(--zone, var(--accent)); flex: none; }
 .pb-zone-h em { font-style: normal; font-size: 11pt; font-weight: 600; color: var(--faint);
-  background: rgba(233, 238, 245, 0.08); border-radius: 99pt; padding: 1pt 6pt; }
+  background: var(--hair); border-radius: 99pt; padding: 1pt 6pt; font-variant-numeric: tabular-nums; }
+.pb-zone-eyes .pb-zone-h em { --lit: var(--band-lit); background: var(--band); color: var(--band-ink); }
 .pb-zone-h small { font-size: 10pt; font-weight: 500; color: var(--faintest); }
-/* FLOW MODE, in For your eyes' corner: a pill that says what it is. */
-.pb-flow { margin-left: auto; display: flex; align-items: center; gap: 5pt;
-  padding: 3pt 9pt 3pt 8pt; border-radius: 99pt; background: rgba(78, 155, 234, 0.1);
+/* A zone's pill, in its corner: flow mode, smart clear. */
+.pb-pill { margin-left: auto; display: flex; align-items: center; gap: 5pt;
+  padding: 3pt 9pt; border-radius: 99pt; background: var(--pill);
   font-size: 10pt; font-weight: 500; color: var(--dim); }
-.pb-flow svg { width: 10pt; height: 10pt; color: var(--accent); }
-.pb-eye { position: relative; display: flex; align-items: center; gap: 9pt; padding: 7pt 10pt; border-radius: 9pt;
-  margin-top: 1pt; white-space: nowrap; }
-.pb-eye.cursor { background: rgba(78, 155, 234, 0.1); }
-.pb-eye.overdue.cursor { background: rgba(255, 122, 104, 0.09); }
-.pb-eye.overdue::before { content: ""; position: absolute; left: 0; top: 5pt; bottom: 5pt; width: 2pt;
-  border-radius: 1pt; background: var(--danger); }
+.pb-zone-h .pb-pill svg { width: 12pt; height: 12pt; color: var(--accent); }
+/* FOR YOUR EYES is rows of mail, flat on the page and ruled off from each
+   other. The LIST reaches past the gutter by the rows' own inset, not each
+   row: a row that lands is clipped while it opens, and would lose its ends.
+   The rules stay on the gutter, as insets of the row. */
+.pb-eyes { position: relative; margin: 0 -10pt; }
+.pb-eyes::before, .pb-eye::after { content: ""; position: absolute; left: 10pt; right: 10pt; height: 1px;
+  background: var(--hair); }
+.pb-eyes::before { top: 0; }
+.pb-eye::after { bottom: 0; }
+.pb-eye { position: relative; display: flex; align-items: center; gap: 9pt; padding: 7pt 10pt; border-radius: 8pt;
+  white-space: nowrap; }
+.pb-amt { display: flex; align-items: center; gap: 5pt; flex: none; font-size: 11pt; font-weight: 500;
+  color: var(--accent-ink); font-variant-numeric: tabular-nums; }
+.pb-eye .pb-amt svg { width: 14pt; height: 14pt; margin: 0; color: inherit; }
 .pb-avatar { width: 22pt; height: 22pt; border-radius: 50%; flex: none; display: grid; place-items: center;
   font-size: 9pt; font-weight: 600; }
 .pb-eye b { font-weight: 500; flex: none; }
@@ -388,7 +411,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 /* Reading: articles first on warm paper, promotions after them on plain
    ground. One card per sender, however many times they wrote. */
 .pb-reading { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10pt; }
-.pb-read { display: flex; gap: 9pt; padding: 9pt; border-radius: 12pt; background: rgba(233, 238, 245, 0.05); min-width: 0; }
+.pb-read { display: flex; gap: 9pt; padding: 9pt; border-radius: 10pt; background: var(--well); min-width: 0; }
 .pb-read.content { background: rgba(232, 207, 158, 0.16); }
 .pb-logo { width: 46pt; height: 46pt; border-radius: 15%; flex: none; display: block; }
 .pb-read-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6pt; }
@@ -397,34 +420,31 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 .pb-read-top span { font-size: 10pt; font-weight: 500; color: var(--faintest); white-space: nowrap; }
 .pb-read p { margin: 0; font-size: 10pt; font-weight: 500; line-height: 1.3; color: var(--faint);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* The records rail: one TINTED card per zone, the zone's own hue washed into
-   its ground and its border, which is the single biggest thing that makes the
-   sitrep read as the sitrep. */
-.pb-rail { display: flex; flex-direction: column; gap: 14pt; min-width: 0; }
-.pb-rec { position: relative; border-radius: 18pt; padding: 12pt 11pt 9pt; background: var(--bg-c);
-  box-shadow: inset 0 0 0 0.75pt var(--edge); }
-.pb-rec .pb-zone-h { padding: 0 3pt 8pt; }
-.pb-rec-cal { --bg-c: #17283e; --edge: #2f5580; --zone: var(--accent); }
-.pb-rec-ship { --bg-c: #282620; --edge: #5c4b30; --zone: var(--warn); }
-.pb-rec-bill { --bg-c: #1e2b3f; --edge: #34507a; --zone: var(--accent-ink); }
-.pb-rec-rcpt { --bg-c: #172b2c; --edge: #275446; --zone: var(--positive); }
-.pb-rec-row { display: flex; align-items: center; gap: 7pt; padding: 5pt 7pt; white-space: nowrap; }
+/* THE RECORDS SIDEBAR: the rail's own material on the other side, a section
+   per zone, ruled off from each other. Only a section's icon wears its hue.
+   Rows sit on the title's line; as with the mail, it is the list that
+   reaches out by their inset. */
+.pb-rail { min-width: 0; padding-top: 2pt; background: var(--sidebar); border-left: 1px solid var(--hair); }
+.pb-rec { position: relative; padding: 14pt 16pt; }
+.pb-rec + .pb-rec::before { content: ""; position: absolute; top: 0; left: 16pt; right: 16pt; height: 1px;
+  background: var(--hair); }
+.pb-rec-ship { --zone: var(--warn); }
+.pb-rec-bill { --zone: var(--accent-ink); }
+.pb-rec-rcpt { --zone: var(--positive); }
+.pb-recs { margin: 0 -7pt; }
+.pb-rec-row { display: flex; align-items: center; gap: 7pt; padding: 5pt 7pt; border-radius: 8pt; white-space: nowrap; }
 .pb-rec-row b { flex: 1; min-width: 0; font-weight: 400; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 .pb-rec-row span { font-size: 10pt; color: var(--faintest); font-variant-numeric: tabular-nums; }
 .pb-rec-row .pb-chip { --c: var(--faint); }
 .pb-rec-row span.amt { font-size: 11pt; font-weight: 500; color: var(--accent-ink); }
 .pb-rec-rcpt .pb-rec-row span { font-size: 11pt; font-weight: 500; color: var(--positive); }
-/* A package: what is in the box and who sold it, with the status on the
-   title's line and the arrival under it only when there is one. */
-.pb-ship { background: rgba(233, 238, 245, 0.07); border-radius: 11pt; padding: 9pt; margin-bottom: 6pt;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 7pt; }
-.pb-ship:last-child { margin-bottom: 2pt; }
-.pb-ship-top { align-self: stretch; display: flex; align-items: center; gap: 7pt; white-space: nowrap; }
-.pb-ship-top .pb-logo { width: 18pt; height: 18pt; }
-.pb-ship-top div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2pt; }
-.pb-ship-top b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.pb-ship-top small { font-size: 10pt; font-weight: 500; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
-.pb-ship .pb-chip.eta { --c: var(--faint); }
+/* A package, a row like the rest: what is in the box, who sold it, and when
+   it arrives in plain words under that. The status is the one chip. */
+.pb-ship { display: flex; align-items: center; gap: 7pt; padding: 6pt 7pt; border-radius: 8pt; white-space: nowrap; }
+.pb-ship .pb-logo { width: 20pt; height: 20pt; }
+.pb-ship div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2pt; }
+.pb-ship b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.pb-ship small { font-size: 10pt; font-weight: 500; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
 
 /* MAIL ARRIVING. The tour no longer lights features: it follows mail in.
    Each email that arrives is a card that drops in over the window, is read,
@@ -619,7 +639,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--s
 
 @media (prefers-reduced-motion: reduce) {
   .pb-cue { transition-duration: 0.01ms; }
-  .pb-step, .pb-dash-hero, .pb-zone, .pb-rec { transition: none; }
+  .pb-step { transition: none; }
   .pb-slot .pb-rig { animation: none; }
   .pb-cue::after { animation: none; }
 }
@@ -1422,25 +1442,12 @@ function Waitlist({ focus = true, where = "hero" }: { focus?: boolean; where?: "
 
 // MARK: - the "after": a fake sitrep
 
-// Stand-ins for the SF Symbols the app draws: gauge, envelope, key, the
-// discovery ring, the update arrow, waveform and gear in the side rail; eye, envelope.open, calendar,
-// shippingbox, building.columns and receipt on the zones.
 // The app's icons are SF Symbols, so the mocks draw the same ones: each is a
 // white mask rendered from the system by tools/sf-symbols.swift and filled
-// with currentColor, which keeps every colour rule below in charge. Only the
-// discovery ring is the app's own drawing, so it stays a path here.
-type GlyphName = keyof typeof SF_SYMBOLS | "ring";
-const RING = "M8 2.2a5.8 5.8 0 1 1-5 2.9M5.2 2.9l.1 0M3.4 4.3l.1 0";
+// with currentColor, which keeps every colour rule above in charge.
+type GlyphName = keyof typeof SF_SYMBOLS;
 
 function Glyph({ name }: { name: GlyphName }) {
-  if (name === "ring") {
-    return (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={RING} />
-      </svg>
-    );
-  }
   const id = `sf-${name}`;
   return (
     <svg viewBox="0 0 96 96" aria-hidden="true">
@@ -1471,7 +1478,7 @@ function Land({ id, children }: { id: string; children: ReactNode }) {
 }
 
 // The app's rail: Sitrep, Calendar, Mail and Login codes on the digit keys,
-// then the discovery ring, a hairline, and the account's own group.
+// then a hairline and the account's own group.
 function Rail({ on }: { on: "sitrep" | "calendar" }) {
   return (
     <nav className="pb-side" aria-hidden="true">
@@ -1480,9 +1487,7 @@ function Rail({ on }: { on: "sitrep" | "calendar" }) {
       <span data-ping="filed"><Glyph name="mail" /></span>
       <span><Glyph name="key" /></span>
       <i className="pb-side-gap" />
-      <span><Glyph name="ring" /></span>
       <hr />
-      <span className="up"><Glyph name="update" /></span>
       <span><Glyph name="pulse" /></span>
       <span><Glyph name="gear" /></span>
       <img className="pb-me" src="/sam.jpg" alt="" />
@@ -1506,16 +1511,18 @@ const AVATAR: Record<keyof typeof AVATAR_NIGHT, readonly [string, string]> =
     ? AVATAR_NIGHT : AVATAR_DAY;
 
 // The mail from the "before" panel's scroll, as the sitrep has it: a name, the
-// model's one-line abstraction of what the thread wants, and a chip only where
-// there is a date. Overdue is the filled red chip plus the bar at the row's
-// edge, exactly as SitrepView draws it; upcoming is an amber outline.
+// model's one-line abstraction of what the thread wants, an amount where the
+// line names one, and a chip only where there is a date. Overdue is the filled
+// red chip, exactly as SitrepView draws it; upcoming is an amber outline.
 const EYES: Array<{
   who: string; initials: string; tone: keyof typeof AVATAR; line: string;
-  chip?: string; overdue?: boolean; clip?: boolean; land?: string;
+  chip?: string; overdue?: boolean; clip?: boolean; amount?: string; land?: string;
 }> = [
   { who: "Parkline Properties", initials: "PP", tone: "ochre", line: "Your lease renewal still needs a signature before the new rate lapses.", chip: "3d PAST DUE", overdue: true, clip: true },
   { who: "Dr. Ortiz's Office", initials: "DO", tone: "green", line: "Confirm Thursday's 2:30 appointment or call to reschedule.", chip: "due today" },
   { who: "Jamie Chen", initials: "JC", tone: "blue", line: "Needs your pick between two offsite venues so they can hold the date.", chip: "due Fri", land: "jamie" },
+  { who: "Harbor Water", initials: "HW", tone: "green", line: "Your water bill is due Monday and is not on autopay.", amount: "$64.18", chip: "due Mon" },
+  { who: "Nora Vale", initials: "NV", tone: "rust", line: "Marked two clauses in the draft and wants your view before it goes out." },
   { who: "Alex Rivera", initials: "AR", tone: "violet", line: "Replied to your offsite dates: the 14th works for everyone." },
   { who: "Mom", initials: "M", tone: "rose", line: "Sent photos from the weekend." },
 ];
@@ -1621,7 +1628,7 @@ function AppMock() {
     <div
       className="pb-app"
       role="img"
-      aria-label="The Passband sitrep. A headline reads: the offsite has a date and your keyboard lands today. Five items are for your eyes, led by a lease renewal three days past due and an appointment to confirm today. Newsletters wait on a reading shelf, articles ahead of promotions. A rail beside it holds the calendar, packages by name, billing and receipts."
+      aria-label="The Passband sitrep. A headline reads: the offsite has a date and your keyboard lands today. Seven rows of mail are for your eyes, led by a lease renewal three days past due and an appointment to confirm today. Newsletters wait under them, articles ahead of promotions. A sidebar holds the calendar, packages by name, billing and receipts."
     >
       <div className="pb-app-bar">
         <div className="pb-lights" aria-hidden="true"><i /><i /><i /></div>
@@ -1644,24 +1651,23 @@ function AppMock() {
         </div>
 
         <div className="pb-col">
-          <section className="pb-zone pb-zone-eyes">
+          <section className="pb-zone-eyes">
             <div className="pb-zone-h">
               <Glyph name="eye" />
               For your eyes <em data-count="jamie" data-from={EYES.length - 1}>{EYES.length}</em>
-              <span className="pb-flow">
-                <Glyph name="wind" />
-                flow mode
-              </span>
+              <small>waiting on a reply or a decision from you</small>
+              <span className="pb-pill"><Glyph name="wind" />flow mode</span>
             </div>
-            {EYES.map(({ who, initials, tone, line, chip, overdue, clip, land }, i) => {
+            <div className="pb-eyes">
+            {EYES.map(({ who, initials, tone, line, chip, overdue, clip, amount, land }) => {
               const [bg, fg] = AVATAR[tone];
               const row = (
-                <div key={who} className={`pb-eye${overdue ? " overdue" : ""}${i === 0 ? " cursor" : ""}`}
-                  style={{ ["--i" as string]: i }}>
+                <div key={who} className="pb-eye">
                   <span className="pb-avatar" style={{ background: bg, color: fg }}>{initials}</span>
                   <b>{who}</b>
                   {clip && <Glyph name="clip" />}
                   <span className="line">{line}</span>
+                  {amount && <span className="pb-amt"><Glyph name="receipt" />{amount}</span>}
                   {chip && (
                     <span
                       className={`pb-chip${overdue ? " filled" : ""}`}
@@ -1674,13 +1680,15 @@ function AppMock() {
               );
               return land ? <Land key={who} id={land}>{row}</Land> : row;
             })}
+            </div>
           </section>
 
-          <section className="pb-zone pb-zone-reading">
+          <section className="pb-zone-reading">
             <div className="pb-zone-h">
               <Glyph name="reading" />
               Reading <em>{READING.length}</em>
               <small>newsletters, announcements, and offers</small>
+              <span className="pb-pill"><Glyph name="clear" />smart clear</span>
             </div>
             <div className="pb-reading">
               {READING.map(([brand, sender, count, blurb, content]) => (
@@ -1703,45 +1711,48 @@ function AppMock() {
         </div>
 
         <aside className="pb-rail">
-          <section className="pb-rec pb-rec-cal">
+          <section className="pb-rec">
             <ZoneHead glyph="calendar" title="Calendar" count={2} land="cal" />
-            <div className="pb-rec-row"><b>Dr. Ortiz · checkup</b><span>Thu 2:30 PM</span></div>
-            <Land id="cal">
-              <div className="pb-rec-row"><b>Team offsite</b><span className="pb-chip">updated</span><span>Oct 14</span></div>
-            </Land>
+            <div className="pb-recs">
+              <div className="pb-rec-row"><b>Dr. Ortiz · checkup</b><span>Thu 2:30 PM</span></div>
+              <Land id="cal">
+                <div className="pb-rec-row"><b>Team offsite</b><span className="pb-chip">updated</span><span>Oct 14</span></div>
+              </Land>
+            </div>
           </section>
           <section className="pb-rec pb-rec-ship">
             <ZoneHead glyph="box" title="Shipments" count={2} land="ship" />
-            <div className="pb-ship">
-              <div className="pb-ship-top">
+            <div className="pb-recs">
+              <div className="pb-ship">
                 <Logo brand="exfed" />
                 <div><b>Keychron Q1 Max</b><small>Keychron · order KC-48211</small></div>
                 <span className="pb-chip filled" style={{ ["--c" as string]: "var(--warn)" }}>out for delivery</span>
               </div>
-            </div>
-            <Land id="ship">
-              <div className="pb-ship">
-                <div className="pb-ship-top">
+              <Land id="ship">
+                <div className="pb-ship">
                   <Logo brand="rainforest" />
-                  <div><b>Linen notebooks, set of 3</b><small>Rainforest · 2 items</small></div>
+                  <div><b>Linen notebooks, set of 3</b><small>Rainforest · 2 items</small><small>arrives Sat</small></div>
                   <span className="pb-chip" style={{ ["--c" as string]: "var(--accent)" }}>shipped</span>
                 </div>
-                <span className="pb-chip eta">arrives Sat</span>
-              </div>
-            </Land>
+              </Land>
+            </div>
           </section>
           <section className="pb-rec pb-rec-bill">
             <ZoneHead glyph="bank" title="Billing" count={2} />
-            <div className="pb-rec-row"><b>Con Edison</b><span className="pb-chip">autopay</span><span className="amt">$142.08</span></div>
-            <div className="pb-rec-row"><b>Chase ··4417</b><span className="pb-chip">statement</span></div>
+            <div className="pb-recs">
+              <div className="pb-rec-row"><b>Con Edison</b><span className="pb-chip">autopay</span><span className="amt">$142.08</span></div>
+              <div className="pb-rec-row"><b>Chase ··4417</b><span className="pb-chip">statement</span></div>
+            </div>
           </section>
           <section className="pb-rec pb-rec-rcpt">
             <ZoneHead glyph="receipt" title="Receipts" count={3} land="rcpt" />
-            <Land id="rcpt">
-              <div className="pb-rec-row"><b>Blue Bottle</b><span>$6.50</span></div>
-            </Land>
-            <div className="pb-rec-row"><b>DoorDash</b><span>$23.18</span></div>
-            <div className="pb-rec-row"><b>Berghain Klubnacht</b><span>€25.00</span></div>
+            <div className="pb-recs">
+              <Land id="rcpt">
+                <div className="pb-rec-row"><b>Blue Bottle</b><span>$6.50</span></div>
+              </Land>
+              <div className="pb-rec-row"><b>DoorDash</b><span>$23.18</span></div>
+              <div className="pb-rec-row"><b>Berghain Klubnacht</b><span>€25.00</span></div>
+            </div>
           </section>
         </aside>
       </div>
@@ -2231,7 +2242,7 @@ function useArrivals(pairRef: RefObject<HTMLDivElement | null>) {
         for (const el of f.counts) {
           const text = `${Number(el.dataset.from) + (arrived ? 1 : 0)}${el.dataset.suffix ?? ""}`;
           if (el.textContent !== text) el.textContent = text;
-          const color = arrived ? "var(--accent-ink)" : "";
+          const color = arrived ? "var(--lit, var(--accent-ink))" : "";
           if (el.style.color !== color) el.style.color = color;
         }
 
@@ -2386,26 +2397,26 @@ const CAL_CSS = `
 .pb-pair.pb-cal .pb-step { padding: 0 0 0 clamp(1.5rem, 3vw, 3rem); }
 .pb-pair.pb-cal .pb-hold { grid-column: 1; grid-row: 1; }
 .pb-calshot .pb-app-title b { font-family: var(--sans); font-weight: 700; font-size: 17pt; }
-.pb-seg { margin-left: auto; display: flex; padding: 3pt; border-radius: 99pt; background: #1a2535;
+.pb-seg { margin-left: auto; display: flex; padding: 3pt; border-radius: 99pt; background: rgba(255, 255, 255, 0.08);
   font-size: 12pt; font-weight: 600; color: var(--ink); }
 .pb-seg span { padding: 4pt 13pt; border-radius: 99pt; }
-.pb-seg span.on { background: #296798; }
+.pb-seg span.on { background: #3D8FBD; color: #fff; }
 .pb-calpage { display: grid; grid-template-columns: minmax(0, 1fr) 300pt; column-gap: 18pt;
   padding: 0 18pt 0 20pt; min-height: 0; }
 .pb-caltool { grid-column: 1 / -1; display: flex; align-items: center; gap: 10pt; height: 46pt; }
-.pb-caltool .nav { width: 34pt; height: 26pt; border-radius: 7pt; background: #172131;
+.pb-caltool .nav { width: 34pt; height: 26pt; border-radius: 7pt; background: rgba(255, 255, 255, 0.07);
   display: grid; place-items: center; color: var(--dim); }
 .pb-caltool .nav svg { width: 13pt; height: 13pt; }
 .pb-caltool .new { display: flex; align-items: center; gap: 5pt; }
 .pb-caltool .new svg { width: 11pt; height: 11pt; }
 .pb-evpane > header svg { width: 13pt; height: 13pt; margin-left: -3pt; }
 .pb-caltool b { font-size: 17pt; font-weight: 700; margin: 0 4pt; }
-.pb-caltool .today { padding: 5pt 12pt; border-radius: 7pt; background: #172131; font-size: 11pt; color: var(--dim); }
-.pb-caltool .new { margin-left: auto; padding: 6pt 13pt; border-radius: 7pt; background: #172131;
+.pb-caltool .today { padding: 5pt 12pt; border-radius: 7pt; background: rgba(255, 255, 255, 0.07); font-size: 11pt; color: var(--dim); }
+.pb-caltool .new { margin-left: auto; padding: 6pt 13pt; border-radius: 7pt; background: rgba(255, 255, 255, 0.07);
   font-size: 11pt; font-weight: 600; }
 .pb-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: auto; align-content: start; }
-.pb-wd { padding: 0 6pt 6pt; font-size: 10.5pt; font-weight: 500; color: #4d5865; border-bottom: 1px solid #1e2b3c; }
-.pb-day { position: relative; height: 104pt; padding: 6pt 3pt 0; border-bottom: 1px solid #1e2b3c;
+.pb-wd { padding: 0 6pt 6pt; font-size: 10.5pt; font-weight: 500; color: #4d5865; border-bottom: 1px solid var(--hair); }
+.pb-day { position: relative; height: 104pt; padding: 6pt 3pt 0; border-bottom: 1px solid var(--hair);
   display: flex; flex-direction: column; gap: 3pt; min-width: 0; }
 .pb-day > header { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4pt 2pt;
   font-size: 11.5pt; font-weight: 500; color: #818c9a; white-space: nowrap; gap: 4pt; }
@@ -2449,8 +2460,8 @@ const CAL_CSS = `
 .pb-evpane { min-width: 0; padding-top: 2pt; }
 .pb-evpane > header { display: flex; align-items: center; gap: 6pt; padding: 0 2pt 10pt; font-size: 14pt;
   font-weight: 600; color: var(--dim); }
-.pb-evcard { border-radius: 16pt; padding: 18pt; background: #152234;
-  box-shadow: inset 0 0 0 0.75pt #24374f; animation: pb-cal-in 0.45s ease both; }
+.pb-evcard { border-radius: 16pt; padding: 18pt; background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 0.75pt var(--hair); animation: pb-cal-in 0.45s ease both; }
 @keyframes pb-cal-in { from { opacity: 0; transform: translateY(5pt); } }
 .pb-evsec { padding: 11pt; margin: -11pt; transition: opacity 0.45s ease, box-shadow 0.45s ease; border-radius: 10pt; }
 .pb-evkind { display: flex; align-items: center; gap: 6pt; font-size: 10.5pt; color: var(--dim); padding-bottom: 11pt; }
@@ -2477,7 +2488,7 @@ const CAL_CSS = `
 .pb-reason { margin-top: 3pt; font-weight: 400; color: var(--dim); line-height: 1.35; }
 .pb-reason small { display: block; font-size: 9.5pt; color: var(--faintest); margin-top: 2pt; }
 .pb-evsec.mail { margin-top: 3pt; }
-.pb-behind { margin-top: 0; padding: 9pt 10pt 4pt; border-radius: 11pt; background: #101b2a; }
+.pb-behind { margin-top: 0; padding: 9pt 10pt 4pt; border-radius: 11pt; background: rgba(0, 0, 0, 0.2); }
 .pb-behind > b { display: block; font-size: 10.5pt; font-weight: 500; color: var(--dim); padding-bottom: 6pt; }
 .pb-brow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8pt; padding: 5pt 4pt; border-radius: 7pt;
   transition: background 0.45s ease; }
@@ -2486,7 +2497,7 @@ const CAL_CSS = `
 .pb-brow em { grid-column: 2; grid-row: 1; font-style: normal; font-size: 9.5pt; color: var(--faintest); }
 .pb-evkeys { display: flex; gap: 12pt; margin-top: 10pt; font-size: 10pt; color: var(--dim); }
 .pb-evkeys kbd { font: 600 9pt/1 var(--mono); padding: 2pt 5pt; margin-right: 4pt; border-radius: 4pt;
-  background: #1e2b3d; color: var(--dim); }
+  background: rgba(255, 255, 255, 0.1); color: var(--dim); }
 
 /* WHAT THE TOUR DOES TO THE PICTURE. As on the sitrep: the rest steps back
    and the part the caption is about keeps its light, ringed and glowing. */
@@ -2885,35 +2896,23 @@ const LIGHT_CSS = `
 
 
 
-/* THE APP, IN DAY. Every value from the client's own code: Palette.swift's
-   light inks, hairlines and accent; Glass.swift's light canvas (a pale sky,
-   E6EFFC to D5E5F8, under the brand wash); zone panes are the material at a
-   12% tint of the zone's colour; calendar chips are CalendarColor.swift's
-   light tones for each hue (OKLab, L .885 / .43 / .60). */
+/* THE APP, IN DAY. The inks, hairlines and accent are Palette.swift's light
+   values; the grounds are sampled from the app itself, since each is a
+   translucent material over the window's backdrop. The head and both sidebars
+   are one blue, the mail between them a paler wash. Calendar chips are
+   CalendarColor.swift's light tones for each hue (OKLab, L .885 / .43 / .60). */
 [data-theme="light"] .pb-shot {
   --bg: #EDF3FA; --canvas: #EDF3FA; --card: #FFFFFF;
   --ink: #141C26; --dim: #455465; --faint: #6B7A8B; --faintest: #94A2B2;
   --hair: rgba(30, 50, 70, 0.12); --hair-strong: rgba(30, 50, 70, 0.2);
   --accent: #2B7FD4; --accent-ink: #1C63AE;
-  --warn: #B5761A; --positive: #1F7A4D; --danger: #D6412F; }
-[data-theme="light"] .pb-after .pb-window { background: linear-gradient(#E3EDFA, #D3E3F7); border-color: rgba(30, 50, 70, 0.14); }
-[data-theme="light"] .pb-side { background: rgba(255, 255, 255, 0.45); border-right-color: rgba(30, 50, 70, 0.1); }
-[data-theme="light"] .pb-side span { color: #6B7A8B; }
-[data-theme="light"] .pb-side span.on { background: rgba(43, 127, 212, 0.16); color: #2B7FD4; }
+  --warn: #B5761A; --positive: #1F7A4D; --danger: #D6412F;
+  --head: #E0E8F3; --ground: linear-gradient(#E6EAF3, #E0E7F3); --sidebar: linear-gradient(#DEE6F3, #DAE5F3);
+  --rail-on: #EBEFF7; --pill: rgba(43, 127, 212, 0.06); --well: rgba(30, 50, 70, 0.06);
+  --band: var(--hair); --band-ink: var(--faint); --band-lit: var(--accent-ink); }
+[data-theme="light"] .pb-after .pb-window { border-color: rgba(30, 50, 70, 0.14); }
 [data-theme="light"] .pb-me { box-shadow: inset 0 0 0 0.5pt rgba(30, 50, 70, 0.15); }
-[data-theme="light"] .pb-zone { background: rgba(255, 255, 255, 0.72); box-shadow: inset 0 0 0 0.75pt rgba(30, 50, 70, 0.1),
-  0 1pt 2pt rgba(30, 50, 70, 0.05); }
-[data-theme="light"] .pb-zone-h em { background: rgba(30, 50, 70, 0.08); }
-[data-theme="light"] .pb-flow { background: rgba(43, 127, 212, 0.1); }
-[data-theme="light"] .pb-eye.cursor { background: rgba(43, 127, 212, 0.1); }
-[data-theme="light"] .pb-eye.overdue.cursor { background: rgba(214, 65, 47, 0.08); }
-[data-theme="light"] .pb-read { background: rgba(30, 50, 70, 0.05); }
 [data-theme="light"] .pb-read.content { background: rgba(201, 161, 90, 0.32); }
-[data-theme="light"] .pb-rec-cal { --bg-c: #E6EFFA; --edge: rgba(43, 127, 212, 0.3); }
-[data-theme="light"] .pb-rec-ship { --bg-c: #F6EEE3; --edge: rgba(181, 118, 26, 0.32); }
-[data-theme="light"] .pb-rec-bill { --bg-c: #E4ECF6; --edge: rgba(28, 99, 174, 0.28); }
-[data-theme="light"] .pb-rec-rcpt { --bg-c: #E5F0EA; --edge: rgba(31, 122, 77, 0.3); }
-[data-theme="light"] .pb-ship { background: rgba(255, 255, 255, 0.7); }
 [data-theme="light"] .pb-land[data-arrived] > div > *, [data-theme="light"] .pb-read[data-arrived] { animation-name: pb-landed-day; }
 @keyframes pb-landed-day { from { background-color: rgba(43, 127, 212, 0.22); } }
 /* The arriving mail lands as a light row now, so it whitens rather than
@@ -2921,6 +2920,9 @@ const LIGHT_CSS = `
 [data-theme="light"] .pb-in { background: color-mix(in srgb, rgba(205, 224, 247, 1) calc(var(--m, 0) * 100%), #ffffff); }
 [data-theme="light"] .pb-in-top b { color: var(--ink); }
 /* Calendar. */
+/* The calendar page is the window's bare backdrop, from Glass.swift's canvas
+   rather than sampled, so its rail is a lift of that and not the sitrep's. */
+[data-theme="light"] .pb-calshot { --sidebar: rgba(255, 255, 255, 0.4); --rail-on: rgba(255, 255, 255, 0.75); }
 [data-theme="light"] .pb-calshot .pb-window { background: linear-gradient(#E3EDFA, #D3E3F7); }
 [data-theme="light"] .pb-seg { background: rgba(30, 50, 70, 0.08); }
 [data-theme="light"] .pb-seg span.on { background: #2B7FD4; color: #fff; }

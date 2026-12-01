@@ -552,13 +552,17 @@ a tracking number, with no code per store.
   for an unknown carrier or status would otherwise hide the order and leave
   nothing. An Amazon box covers its order through its tracker link even when
   its record carries a TBA number.
-- **Another scope's package covers it too** when the order number is
-  distinctive (five characters or more; every shop has a #1001) and both
-  mails name one store: a merchant or sender display name equal to the
-  other's, or its leading words ("Acme" and "Acme Systems"). A platform that
-  confirms an order the store ships from its own domain is the common case.
-  Both mails must authenticate and print the order, as above. A rebuild of an
-  order row also rebuilds that order's rows under every other scope.
+- **A platform and its store cover each other** (`platform_and_store`): a
+  store's `shopifyemail.com` address on one side, one organisation's own
+  domain on the other. Never two companies, two shops on a platform, or a
+  freemail address. The order number must be distinctive (five characters or
+  more; every shop has a #1001), the two mails at most 180 days apart, and
+  both must name one store: equal names, or one the other's leading words
+  ("Acme" and "Acme Systems"). A mail's name is the model's merchant, or the
+  sender's display name only when there is none. Both mails must authenticate
+  and print the order, as above; authentication proves the domain, not that
+  it is the store the mail names. A rebuild of an order row also rebuilds
+  that order's rows under every other scope.
 - The row shows the carrier any of its mail named (else `unknown`), links
   nowhere (mail links are untrusted), is sold by the model's merchant or the
   sender's display name, and is never polled (its key holds a `:`).
@@ -567,7 +571,9 @@ Known gaps, for the model identity check that will sit on top: a mail printing
 an invoice number below the order number keys a second card; a store that
 confirms from its own domain and ships through Shopify WITHOUT a tracking
 number is two scopes, so two order cards; an order shipped in parts retires
-its card when the first box ships. Backfill: `migrate::project_order_fallbacks`,
+its card when the first box ships; mail without a tracking number that comes
+after a package covers its order (a platform's "Delivered") updates nothing;
+an order card that comes back after being covered has lost its cleared state. Backfill: `migrate::project_order_fallbacks`,
 marker `order_fallbacks_projected_v2` (`_v2` reran it for the cross-scope
 rule), after the Amazon and eBay passes. Only decisions that stored order
 numbers can key.

@@ -62,6 +62,32 @@ pub fn order_of(row_key: &str) -> Option<&str> {
         .map(|(_, order)| order)
 }
 
+/// May a package from one of these two rows' senders cover the other's order?
+/// Only between a store's address on a platform ([`RELAY_DOMAINS`]) and a
+/// domain of one organisation: the platform confirms, the store ships, or the
+/// reverse. Two companies' domains never mix, two shops on a platform never
+/// mix, and a freemail or other shared-domain address (a full address that is
+/// not a platform's) joins nothing, whatever name it sends under.
+pub fn platform_and_store(a: &str, b: &str) -> bool {
+    let scope = |row_key: &str| {
+        row_key
+            .strip_prefix(KEY_PREFIX)
+            .and_then(|rest| rest.rsplit_once(':'))
+            .map(|(scope, _)| scope.to_string())
+    };
+    let platform = |scope: &str| {
+        scope.rsplit_once('@').is_some_and(|(_, domain)| {
+            RELAY_DOMAINS
+                .iter()
+                .any(|relay| domain == *relay || domain.ends_with(&format!(".{relay}")))
+        })
+    };
+    let (Some(a), Some(b)) = (scope(a), scope(b)) else {
+        return false;
+    };
+    (platform(&a) && !b.contains('@')) || (platform(&b) && !a.contains('@'))
+}
+
 /// Is this order key long enough to be looked for in ANOTHER sender's mail?
 /// A store that numbers its orders from 1000 shares its four-digit numbers
 /// with every other one, so those stay with the sender that printed them.
@@ -162,6 +188,24 @@ mod tests {
         assert_eq!(order_of(&k), Some("AC26000017"));
         assert_eq!(order_of("ebay:1:2"), None);
         assert_eq!(order_of("1Z999AA10123456784"), None);
+    }
+
+    #[test]
+    fn only_a_platform_address_and_a_company_domain_mix() {
+        let of = |scope: &str| key(scope, "AC26000017");
+        let shop = of("store+111111@t.shopifyemail.com");
+        assert!(platform_and_store(&shop, &of("example.com")));
+        assert!(platform_and_store(&of("example.com"), &shop));
+        for (a, b) in [
+            (of("example.com"), of("example.net")),
+            (shop.clone(), of("store+222222@t.shopifyemail.com")),
+            (shop.clone(), of("acme@gmail.com")),
+            (of("a@notshopifyemail.com"), of("example.com")),
+            (shop.clone(), "1Z999AA10123456784".to_string()),
+        ] {
+            assert!(!platform_and_store(&a, &b), "{a} {b}");
+            assert!(!platform_and_store(&b, &a), "{b} {a}");
+        }
     }
 
     #[test]

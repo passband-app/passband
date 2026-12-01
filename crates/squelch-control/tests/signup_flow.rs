@@ -1240,7 +1240,8 @@ impl Harness {
         .expect("reconnect should finish")
     }
 
-    /// Post the signup form and return `(consent url, cookie value)`.
+    /// Post the signup form, as the Gmail warning page does, and return
+    /// `(consent url, cookie value)`.
     async fn start_signup(&self, label: &str) -> (String, String) {
         let code = self.invite_code.clone();
         self.start_signup_with(label, &code).await
@@ -1250,7 +1251,7 @@ impl Harness {
         let (status, headers, _) = self
             .post_form(
                 "/signup",
-                format!("invite={}&label={label}", urlencode(invite)),
+                format!("invite={}&label={label}&warned=1", urlencode(invite)),
             )
             .await;
         assert_eq!(status, StatusCode::SEE_OTHER, "signup should redirect");
@@ -1992,6 +1993,131 @@ async fn one_code_opens_one_signup_at_a_time() {
     let rec = h.rec.lock().unwrap();
     assert_eq!(rec.create_bodies.len(), 1, "one code, one tenant");
     assert_eq!(rec.credential_puts.len(), 1);
+}
+
+/// The Gmail button stops at the page that explains Google's warning, and that
+/// stop opens nothing: no cookie, no session, no hold on the code. A bad code
+/// is refused before it. Its own button goes on to Google. Outlook's never
+/// stops there (`start_outlook_signup` asserts the redirect).
+#[tokio::test]
+async fn gmail_stops_at_the_warning_page_and_holds_nothing() {
+    let h = Harness::new().await;
+    let invite = urlencode(&h.invite_code);
+
+    let form = format!("invite={invite}&provider=google");
+    let (status, headers, body) = h.post_form("/signup", form.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Google will show a warning"), "{body}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    assert_eq!(h.state.live_sessions(), 0);
+    assert!(h.invite_is_available().await, "reading it holds nothing");
+
+    let (_, _, body) = h
+        .post_form(
+            "/signup",
+            "invite=ZZZZ-ZZZZ-ZZZZ-ZZZZ&provider=google".into(),
+        )
+        .await;
+    assert!(body.contains("not usable"), "{body}");
+    assert!(!body.contains("Google will show a warning"), "{body}");
+
+    let (status, headers, _) = h.post_form("/signup", format!("{form}&warned=1")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.contains("gmail.modify"), "{to}");
+    assert!(!h.invite_is_available().await, "and now it is held");
+}
+
+/// Going Back from Google and pressing the button again works at once, in the
+/// browser that holds the code. The first attempt is dead afterwards, so one
+/// code still makes one mailbox.
+#[tokio::test]
+async fn the_same_browser_can_go_back_and_try_again() {
+    let h = Harness::new().await;
+    let invite = urlencode(&h.invite_code);
+    let (first, first_cookie) = h.start_signup("").await;
+
+    let post = |body: String| {
+        Request::builder()
+            .method("POST")
+            .uri("/signup")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, &first_cookie)
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    };
+    let (status, headers, body) = h
+        .send(post(format!("invite={invite}&provider=google&warned=1")))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let second = headers[header::LOCATION].to_str().unwrap().to_string();
+    let second_cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    let second_cookie = second_cookie.split(';').next().unwrap().to_string();
+
+    // The abandoned attempt finishes nothing...
+    let callback = |url: &str| format!("/oauth/callback?code=c1&state={}", state_param(url));
+    let (status, _, _) = h.get(&callback(&first), Some(&first_cookie)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(h.rec.lock().unwrap().create_bodies.is_empty());
+
+    // ...and the retry finishes normally.
+    let (status, _, body) = h.get(&callback(&second), Some(&second_cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(h.rec.lock().unwrap().create_bodies.len(), 1);
+}
+
+/// A signup the callback has already taken is being finished, so the same
+/// browser's retry cannot free its code and make a second mailbox with it.
+#[tokio::test]
+async fn a_retry_cannot_free_a_code_that_is_being_spent() {
+    let h = Harness::new().await;
+    let (_, cookie) = h.start_signup("").await;
+    // As after the callback's take: the session is gone, the hold is not.
+    h.state
+        .sessions()
+        .sweep(std::time::Instant::now() + SESSION_GONE);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/signup")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, &cookie)
+        .body(axum::body::Body::from(format!(
+            "invite={}&provider=google&warned=1",
+            urlencode(&h.invite_code)
+        )))
+        .unwrap();
+    let (status, _, body) = h.send(req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("not usable"), "{body}");
+    assert!(!h.invite_is_available().await);
+}
+
+/// Long enough that every pending session has left the table.
+const SESSION_GONE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Google's own "no" hands the code back at once, but only when it answers
+/// this browser's attempt: a made-up `state` releases nothing.
+#[tokio::test]
+async fn declining_at_google_frees_the_code() {
+    let h = Harness::new().await;
+    let (consent, cookie) = h.start_signup("").await;
+
+    h.get(
+        "/oauth/callback?error=access_denied&state=made-up",
+        Some(&cookie),
+    )
+    .await;
+    assert!(!h.invite_is_available().await, "not this attempt's answer");
+
+    let uri = format!(
+        "/oauth/callback?error=access_denied&state={}",
+        state_param(&consent)
+    );
+    let (status, _, body) = h.get(&uri, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("not granted"), "{body}");
+    assert!(h.invite_is_available().await);
 }
 
 /// A hold lapses with the session that took it, so a signup abandoned at Google

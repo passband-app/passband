@@ -606,11 +606,6 @@ body.auth::before {{ content: ""; position: fixed; inset: 0; z-index: -1; pointe
 .auth .providers .rig-label {{ display: block; padding: 0.8rem 1.1rem 0.7rem; color: var(--faintest);
   font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   border-bottom: 1px solid var(--slot-rule); }}
-.auth .heads-up {{ padding: 0.9rem 1.1rem; border-bottom: 1px solid var(--slot-rule);
-  font-size: 0.875rem; line-height: 1.5; }}
-.auth .heads-up p {{ margin: 0; }}
-.auth .heads-up p + p {{ margin-top: 0.5rem; }}
-.auth .heads-up strong {{ color: var(--ink); font-weight: 600; }}
 .auth .provider-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }}
 .auth .provider-grid button:only-child {{ grid-column: 1 / -1; }}
 .auth .provider-grid button {{ gap: 0.65rem; padding: 1.05rem 1rem; font-size: 1rem; }}
@@ -637,6 +632,37 @@ body.auth::before {{ content: ""; position: fixed; inset: 0; z-index: -1; pointe
 .auth details li {{ margin: 0 0 0.25rem; }}
 .auth details p {{ color: var(--faint); margin: 0; }}
 .auth details strong {{ color: var(--ink); font-weight: 500; }}
+/* The Gmail warning page: two pictures, side by side where they fit. They are
+   Google's white page in both themes, so their colors are fixed. The thing to
+   click is ringed all the way round, and Google's own button is faded. */
+.auth main:has(.steps) {{ max-width: 50rem; }}
+.auth .steps {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1.75rem; list-style: none; margin: 0 0 2.25rem; padding: 0; }}
+.auth .steps li {{ display: flex; flex-direction: column; margin: 0; }}
+.auth .steps p {{ display: flex; align-items: center; gap: 0.65rem; margin: 0 0 0.9rem; }}
+.auth .steps strong {{ color: var(--ink); font-weight: 600; }}
+.auth .step {{ display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 1.6rem; height: 1.6rem; border: 1px solid var(--rig-lit); border-radius: 50%;
+  color: var(--brand); font-size: 0.8rem; font-weight: 600; }}
+.shot {{ flex: 1; display: flex; flex-direction: column; min-height: 15rem; box-sizing: border-box;
+  padding: 1.5rem; border-radius: 0.9rem; background: #fff; color: #202124; font-size: 0.8rem;
+  box-shadow: 0 0 0 1px var(--rig-edge), 0 12px 30px var(--rig-shadow);
+  user-select: none; pointer-events: none; }}
+.shot-alert {{ flex: none; margin: 0 0 1.1rem; }}
+.shot-title {{ margin: 0 0 0.9rem; font-size: 1.05rem; line-height: 1.3; }}
+.shot .bar {{ flex: none; height: 0.5rem; margin: 0 0 0.5rem; border-radius: 0.25rem; background: #e4e7eb; }}
+.shot .bar.short {{ width: 65%; }}
+.shot .bar.name {{ display: inline-block; width: 3.5rem; margin: 0; background: #c3c8cf; }}
+.shot-row {{ display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  margin-top: auto; padding-top: 1rem; }}
+.shot-more {{ margin-top: 1rem; padding-top: 1.1rem; border-top: 1px solid #e4e7eb; }}
+.shot-more .hit {{ margin-top: 0.6rem; }}
+.shot-link {{ position: relative; display: inline-block; color: #5f6368; text-decoration: underline; }}
+.shot-link.hit {{ padding: 0.35rem 0.6rem; border-radius: 0.5rem; color: #202124;
+  box-shadow: 0 0 0 2px #1C63AE, 0 0 0 6px rgba(78, 155, 234, 0.25); }}
+.shot-button {{ padding: 0.5rem 0.7rem; border-radius: 0.2rem; background: #4285F4; color: #fff;
+  font-size: 0.68rem; font-weight: 600; white-space: nowrap; opacity: 0.35; }}
+.pointer {{ position: absolute; right: -0.6rem; bottom: -0.95rem; }}
 /* The iPhone block on the success page: secondary to the download, so no rig
    and no button, a hairline above and the code on its own white tile. */
 .auth .phone {{ display: flex; align-items: center; gap: 1.4rem; margin: 2.5rem 0 0;
@@ -853,8 +879,8 @@ pub fn signup_form_with(
 {label_html}</div>
 <div class="rig providers" role="group" aria-labelledby="providers-label">
 <span class="rig-label" id="providers-label">Connect your mail</span>
-{GOOGLE_WARNING_NOTE}<div class="provider-grid">
-<button type="submit" name="provider" value="google" aria-label="Connect Gmail" aria-describedby="google-warning">{gmail_mark}<span>Gmail</span></button>
+<div class="provider-grid">
+<button type="submit" name="provider" value="google" aria-label="Connect Gmail">{gmail_mark}<span>Gmail</span></button>
 {outlook_button}</div>
 </div>
 </form>
@@ -903,22 +929,75 @@ pub fn signup_form_with(
     )
 }
 
-/// What to do about Google's "hasn't verified this app" screen, said BEFORE the
-/// button that leads to it, because nothing of ours can be on that screen.
+/// The stop between the Gmail button and Google: what Google's "hasn't
+/// verified this app" screen looks like, and the two clicks past it. Outlook
+/// has no such screen and never comes here.
 ///
-/// Always visible and above the buttons, never in the disclosure: somebody who
-/// first meets that warning on Google's page presses its big blue button and
-/// is gone. It quotes "(unsafe)" because Google's link says it, and a reader
-/// told only to "continue" would stop there. It names Gmail because the
-/// Outlook button beside it leads to no such screen.
+/// SAID BEFORE GOOGLE'S PAGE, because nothing of ours can be on it. The
+/// pictures are drawn in markup (the CSP loads no images), always on Google's
+/// white ground whatever our theme is, and hidden from screen readers because
+/// each step's caption says the same thing. Nothing in them is clickable. The
+/// app's name in Google's link is a blank bar, because Google chooses what it
+/// puts there. "(unsafe)" is kept, because the link says it.
 ///
-/// TEMPORARY: delete this, its one use, its style and its test once Google
-/// verifies the app.
-const GOOGLE_WARNING_NOTE: &str = r#"<div class="heads-up" id="google-warning">
-<p><strong>Using Gmail? You'll see a warning from Google.</strong> It says Google hasn't verified this app. We're waiting on Google's verification.</p>
-<p>To continue, click <strong>Advanced</strong>, then the <strong>Go to … (unsafe)</strong> link.</p>
+/// The form carries the first form's answers back to `POST /signup`, with
+/// `warned` set. No session is opened and no invite held until that post, so
+/// reading this page for as long as it takes costs nothing.
+///
+/// TEMPORARY: delete this page, its branch in [`crate::handlers::signup`], its
+/// styles and its tests once Google verifies the app.
+pub fn google_warning(label: Option<&str>, invite: &str) -> Response {
+    let label_html = label.map_or_else(String::new, |label| {
+        format!(
+            r#"<input type="hidden" name="label" value="{}">
+"#,
+            escape_html(label)
+        )
+    });
+    page(
+        StatusCode::OK,
+        "Before you connect Gmail",
+        &format!(
+            r#"<h1>Google will show a warning</h1>
+<p class="lead">We're still waiting on Google to verify Passband. Until then, it takes two extra clicks to connect Gmail.</p>
+<ol class="steps">
+<li>
+<p><span class="step">1</span><span>Click <strong>Advanced</strong></span></p>
+<div class="shot" aria-hidden="true">
+{WARNING_TRIANGLE}
+<div class="shot-title">Google hasn't verified this app</div>
+<div class="bar"></div><div class="bar short"></div>
+<div class="shot-row"><span class="shot-link hit">Advanced{POINTER}</span><span class="shot-button">BACK TO SAFETY</span></div>
 </div>
-"#;
+</li>
+<li>
+<p><span class="step">2</span><span>Click <strong>Go to … (unsafe)</strong></span></p>
+<div class="shot" aria-hidden="true">
+<div class="shot-title">Google hasn't verified this app</div>
+<div class="bar short"></div>
+<div class="shot-row"><span class="shot-link">Hide Advanced</span><span class="shot-button">BACK TO SAFETY</span></div>
+<div class="shot-more">
+<div class="bar"></div><div class="bar short"></div>
+<span class="shot-link hit">Go to <span class="bar name"></span> (unsafe){POINTER}</span>
+</div>
+</div>
+</li>
+</ol>
+<form method="post" action="/signup">
+<input type="hidden" name="invite" value="{invite}">
+{label_html}<input type="hidden" name="provider" value="google">
+<button type="submit" name="warned" value="1">{GMAIL_MARK}<span>Continue to Google</span><span class="arrow" aria-hidden="true">→</span></button>
+</form>"#,
+            invite = escape_html(invite),
+        ),
+    )
+}
+
+/// The warning screen's red triangle, for [`google_warning`]'s first picture.
+const WARNING_TRIANGLE: &str = r##"<svg class="shot-alert" viewBox="0 0 44 38" width="44" height="38"><path fill="#DB4437" d="M22 0 44 38H0z"/><path fill="#fff" d="M20 15h4v10h-4zm0 13h4v4h-4z"/></svg>"##;
+
+/// The mouse pointer on the thing to click in [`google_warning`]'s pictures.
+const POINTER: &str = r##"<svg class="pointer" viewBox="0 0 16 22" width="16" height="22"><path fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" d="M1 1v16l4-4 3 7 3-1.3-3-6.7h6z"/></svg>"##;
 
 /// The attributes 1Password, LastPass, Bitwarden and Dashlane each honour to
 /// leave a field alone. `autocomplete="off"` alone is ignored by all of them.
@@ -1566,44 +1645,31 @@ mod tests {
         assert!(!html.contains("<script"), "{html}");
     }
 
-    /// Google's warning screen is explained where it can still help: in the
-    /// open, above the button that leads to it, on every render of the form.
+    /// The Gmail stop says both clicks in words as well as in the pictures,
+    /// and carries the first form's answers on, escaped, with no script.
     #[tokio::test]
-    async fn the_form_explains_googles_warning_before_the_gmail_button() {
-        for (label, error, outlook) in [
-            (None, None, false),
-            (None, None, true),
-            (Some("ada"), Some("no"), true),
-        ] {
-            let html = body_of(signup_form_with(
-                "passband.email",
-                None,
-                label,
-                "",
-                error,
-                outlook,
-            ))
-            .await;
-            let (before, after) = html
-                .split_once(r#"<button type="submit" name="provider" value="google""#)
-                .expect("the Gmail button");
-            assert!(before.contains(r#"id="google-warning""#), "{html}");
-            assert!(
-                before.contains("<strong>Advanced</strong>, then the <strong>Go to … (unsafe)"),
-                "{html}"
-            );
-            assert!(!before.contains("<details"), "never folded: {html}");
-            // Read out with the Gmail button, and with no other.
-            let (gmail, _) = after.split_once('>').expect("the tag closes");
-            assert!(
-                gmail.contains(r#"aria-describedby="google-warning""#),
-                "{gmail}"
-            );
-            assert_eq!(
-                html.matches(r#"aria-describedby="google-warning""#).count(),
-                1
-            );
-        }
+    async fn the_google_warning_page_shows_both_clicks_and_carries_the_form() {
+        let html = body_of(google_warning(Some("ada"), r#"AB"><script>"#)).await;
+        // The captions: what a screen reader gets, outside the pictures.
+        assert!(html.contains("Click <strong>Advanced</strong>"), "{html}");
+        assert!(
+            html.contains("Click <strong>Go to … (unsafe)</strong>"),
+            "{html}"
+        );
+        assert_eq!(
+            html.matches(r#"<div class="shot" aria-hidden="true">"#)
+                .count(),
+            2
+        );
+        assert!(html.contains(r#"name="label" value="ada""#), "{html}");
+        assert!(html.contains(r#"name="provider" value="google""#), "{html}");
+        assert!(html.contains(r#"name="warned" value="1""#), "{html}");
+        assert!(html.contains("AB&quot;&gt;&lt;script&gt;"), "{html}");
+        assert!(!html.contains("<script"), "{html}");
+
+        // No username asked for, none carried.
+        let html = body_of(google_warning(None, "ABCD")).await;
+        assert!(!html.contains(r#"name="label""#), "{html}");
     }
 
     /// THE ORDINARY FORM ASKS FOR NO USERNAME: one is made from the mailbox
@@ -1962,6 +2028,7 @@ mod tests {
                 Some("no"),
             ))
             .await,
+            body_of(google_warning(Some("ada"), "ABCD-EFGH")).await,
             body_of(success("https://ada.passband.email")).await,
             body_of(app_signed_in(
                 "ada@example.com",

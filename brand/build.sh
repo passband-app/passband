@@ -181,9 +181,10 @@ if [ "$install" -eq 1 ]; then
   # apple-touch-icon and link unfurls want a full-bleed square.
   cp png/icon-square-180.png            "$site/icon-180.png"
   cp png/icon-square-512.png            "$site/icon-512.png"
-  # The site's header lockups.
-  cp svg/lockup-horizontal.svg          "$site/lockup.svg"
-  cp svg/lockup-horizontal-on-dark.svg  "$site/lockup-on-dark.svg"
+  # The site's header lockups. The site wears the monochrome set: the full
+  # colour envelope is a lot at the top of every page.
+  cp svg/lockup-horizontal-mono.svg         "$site/lockup.svg"
+  cp svg/lockup-horizontal-mono-on-dark.svg "$site/lockup-on-dark.svg"
   # The footer's quiet envelope.
   cp svg/mark-mono.svg                  "$site/mark-mono.svg"
   cp svg/mark-mono-on-dark.svg          "$site/mark-mono-on-dark.svg"

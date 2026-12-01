@@ -226,8 +226,8 @@ copies.
 | `passband-site/mark.svg` | `svg/mark.svg` | the mark on its own |
 | `passband-site/icon-180.png` | `png/icon-square-180.png` | `apple-touch-icon` |
 | `passband-site/icon-512.png` | `png/icon-square-512.png` | link unfurls |
-| `passband-site/lockup.svg` | `svg/lockup-horizontal.svg` | the site header |
-| `passband-site/lockup-on-dark.svg` | `svg/lockup-horizontal-on-dark.svg` | the site header on dark; also read by `og/build.sh` |
+| `passband-site/lockup.svg` | `svg/lockup-horizontal-mono.svg` | the site header. The site wears the monochrome set |
+| `passband-site/lockup-on-dark.svg` | `svg/lockup-horizontal-mono-on-dark.svg` | the site header on dark; also read by `og/build.sh` |
 | `passband-site/mark-mono.svg` | `svg/mark-mono.svg` | the site footer |
 | `passband-site/mark-mono-on-dark.svg` | `svg/mark-mono-on-dark.svg` | the site footer on dark |
 | `passband/Passband.icon/` (`--install-app`) | `icon/Passband.icon/` | the app icon, Mac and iOS (replaced whole) |

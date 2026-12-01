@@ -141,15 +141,18 @@ struct SitrepView: View {
         let records = records
 
         return VStack(spacing: 0) {
-            masthead
-                // The shortcut hints hang below the bar, over the hero.
-                .zIndex(1)
             // ACROSS BOTH COLUMNS, so the list and the sidebar start together
             // on the rule under it.
-            pageHead
-            // The edge mail scrolls under and the sidebar hangs from. Not over
-            // the quiet scene, unless there is a sidebar to hang.
-            Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
+            VStack(spacing: 0) {
+                masthead
+                    // The shortcut hints hang below the bar, over the hero.
+                    .zIndex(1)
+                pageHead
+                // The edge mail scrolls under and the sidebar hangs from. Not
+                // over the quiet scene, unless there is a sidebar to hang.
+                Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
+            }
+            .background { ground.ignoresSafeArea(edges: .top) }
             HStack(spacing: 0) {
                 ScrollView(.vertical) {
                     VStack(spacing: Space.s24) {
@@ -165,6 +168,7 @@ struct SitrepView: View {
                 .scrollIndicators(wide ? .hidden : .automatic)
                 .environment(\.zoneSurface, .page)
                 .frame(maxWidth: .infinity, alignment: .top)
+                .background { ground.ignoresSafeArea(edges: .bottom) }
 
                 // THE RECORDS SIDEBAR IS PINNED: reference you read WHILE
                 // working the mail, so it must not leave with it.
@@ -256,6 +260,15 @@ struct SitrepView: View {
                 ClearChime.play()
             }
         }
+    }
+
+    /// Under the head and the mail, one colour; the sidebar keeps its own. The
+    /// shell carries it over the rail (`RailGround`). Faded out for the quiet
+    /// scene, at the scene's own pace.
+    private var ground: some View {
+        Palette.pageGround
+            .opacity(quiet ? 0 : 1)
+            .animation(.easeInOut(duration: 0.9), value: quiet)
     }
 
     /// Room for the sidebar beside the mail (see `railBreakpoint`).

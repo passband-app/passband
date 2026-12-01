@@ -309,7 +309,7 @@ struct SidebarRail: View {
     /// The one rounded corner the rail owns: the top-trailing shoulder, where
     /// the material tucks under the top bar. The other three corners meet
     /// window edges and stay square.
-    private static let shoulderRadius: CGFloat = 12
+    fileprivate static let shoulderRadius: CGFloat = 12
 
     private var railMaterial: some View {
             // The most translucent surface in the window, but not arbitrarily
@@ -353,6 +353,37 @@ struct SidebarSurface: View {
                 RailEdge(radius: radius)
                     .stroke(Palette.hairline, lineWidth: 0.5)
             )
+    }
+}
+
+/// The sitrep's ground, carried over the rail: the strip the traffic lights
+/// live in and the notch outside the rail's shoulder, so the top bar is one
+/// colour to the window's edge. Everything EXCEPT the rail's silhouette, so the
+/// rail's own material is unchanged.
+struct RailGround: View {
+    var body: some View {
+        RailSurround(radius: SidebarRail.shoulderRadius)
+            .fill(Palette.pageGround, style: FillStyle(eoFill: true))
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct RailSurround: Shape {
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        // Deep enough to clear the whole of a continuous corner.
+        let shoulder = radius * 2
+        var p = Path(
+            CGRect(
+                x: rect.minX, y: rect.minY, width: rect.width, height: TopBar.height + shoulder))
+        p.addPath(
+            UnevenRoundedRectangle(topTrailingRadius: radius, style: .continuous).path(
+                in: CGRect(
+                    x: rect.minX, y: rect.minY + TopBar.height, width: rect.width,
+                    height: shoulder)))
+        return p
     }
 }
 

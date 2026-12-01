@@ -335,6 +335,7 @@ struct MainShell: View {
             ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 SidebarRail(namespace: shellGlass)
+                    .background { if sitrepGround { RailGround() } }
                 VStack(spacing: 0) {
                     ConnectionBanner()
                     // Daemon down with nothing ever loaded: empty bands would
@@ -376,10 +377,7 @@ struct MainShell: View {
                 // reports and drops only the drawing.
                 // Visible again the moment the reader is in flight, so the
                 // board is there under a departing email.
-                .opacity(
-                    (store.threadId != nil
-                        && (store.threadFlight == .settled || store.threadFlight.isEntering))
-                        || store.scheduledPreviewRow != nil ? 0 : 1)
+                .opacity(pageCovered ? 0 : 1)
                 // The composer's STRIP: a working surface in the layout, NOT an
                 // overlay — no scrim, no blur, the page beside it shrinks and
                 // stays live. The pane itself is drawn in its own layer below,
@@ -654,6 +652,20 @@ struct MainShell: View {
         // Quick Look needs a view in this window to drive it.
         .background { TicketPreviewHost() }
         }
+    }
+
+    /// A settled reader (or a scheduled mail's preview) is over the page.
+    private var pageCovered: Bool {
+        (store.threadId != nil
+            && (store.threadFlight == .settled || store.threadFlight.isEntering))
+            || store.scheduledPreviewRow != nil
+    }
+
+    /// Whether the sitrep's ground is on screen, to be carried over the rail.
+    /// Not in fullscreen, where the rail itself runs to the true top.
+    private var sitrepGround: Bool {
+        store.activeView == .sitrep && !store.daemonDown && contentPage == nil
+            && !pageCovered && !QuietBoard.shared.isQuiet && !WindowState.shared.isFullscreen
     }
 
     @ViewBuilder

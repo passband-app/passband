@@ -345,8 +345,7 @@ struct SidebarSurface: View {
             bottomTrailingRadius: 0, topTrailingRadius: radius,
             style: .continuous)
         shape
-            .fill(.thinMaterial)
-            .overlay(shape.fill(Palette.glassTint.opacity(0.5)))
+            .sidebarFill()
             // The hairline follows the silhouette — trailing edge, shoulder,
             // top — where a straight trailing rule would cut the curve.
             .overlay(
@@ -356,14 +355,14 @@ struct SidebarSurface: View {
     }
 }
 
-/// The sitrep's ground, carried over the rail: the strip the traffic lights
+/// The sitrep's head, carried over the rail: the strip the traffic lights
 /// live in and the notch outside the rail's shoulder, so the top bar is one
 /// colour to the window's edge. Everything EXCEPT the rail's silhouette, so the
 /// rail's own material is unchanged.
-struct RailGround: View {
+struct RailHead: View {
     var body: some View {
         RailSurround(radius: SidebarRail.shoulderRadius)
-            .fill(Palette.pageGround, style: FillStyle(eoFill: true))
+            .sidebarFill(eoFill: true)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
     }

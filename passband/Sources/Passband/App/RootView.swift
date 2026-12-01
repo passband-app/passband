@@ -335,7 +335,7 @@ struct MainShell: View {
             ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 SidebarRail(namespace: shellGlass)
-                    .background { if sitrepGround { RailGround() } }
+                    .background { if sitrepHead { RailHead() } }
                 VStack(spacing: 0) {
                     ConnectionBanner()
                     // Daemon down with nothing ever loaded: empty bands would
@@ -661,9 +661,9 @@ struct MainShell: View {
             || store.scheduledPreviewRow != nil
     }
 
-    /// Whether the sitrep's ground is on screen, to be carried over the rail.
+    /// Whether the sitrep's head is on screen, to be carried over the rail.
     /// Not in fullscreen, where the rail itself runs to the true top.
-    private var sitrepGround: Bool {
+    private var sitrepHead: Bool {
         store.activeView == .sitrep && !store.daemonDown && contentPage == nil
             && !pageCovered && !QuietBoard.shared.isQuiet && !WindowState.shared.isFullscreen
     }

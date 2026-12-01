@@ -152,7 +152,11 @@ struct SitrepView: View {
                 // over the quiet scene, unless there is a sidebar to hang.
                 Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
             }
-            .background { ground.ignoresSafeArea(edges: .top) }
+            .background {
+                // The sidebar's own material. The shell carries it on over the
+                // rail (`RailHead`).
+                ground(Rectangle().sidebarFill()).ignoresSafeArea(edges: .top)
+            }
             HStack(spacing: 0) {
                 ScrollView(.vertical) {
                     VStack(spacing: Space.s24) {
@@ -168,7 +172,7 @@ struct SitrepView: View {
                 .scrollIndicators(wide ? .hidden : .automatic)
                 .environment(\.zoneSurface, .page)
                 .frame(maxWidth: .infinity, alignment: .top)
-                .background { ground.ignoresSafeArea(edges: .bottom) }
+                .background { ground(Palette.pageGround).ignoresSafeArea(edges: .bottom) }
 
                 // THE RECORDS SIDEBAR IS PINNED: reference you read WHILE
                 // working the mail, so it must not leave with it.
@@ -262,11 +266,10 @@ struct SitrepView: View {
         }
     }
 
-    /// Under the head and the mail, one colour; the sidebar keeps its own. The
-    /// shell carries it over the rail (`RailGround`). Faded out for the quiet
-    /// scene, at the scene's own pace.
-    private var ground: some View {
-        Palette.pageGround
+    /// A part of the page's ground, faded out for the quiet scene at the
+    /// scene's own pace.
+    private func ground(_ fill: some View) -> some View {
+        fill
             .opacity(quiet ? 0 : 1)
             .animation(.easeInOut(duration: 0.9), value: quiet)
     }

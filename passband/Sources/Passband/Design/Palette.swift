@@ -26,12 +26,12 @@ enum Palette {
     /// A stronger tint for surfaces that must read as "passband's own".
     static let glassTintStrong = Color(hex: 0x2B7FD4).opacity(0.18)
 
-    /// The ground the Mac's sitrep sits on: a glass card's value over the
-    /// window backdrop, as a flat fill. Not glass, because it is drawn in
-    /// pieces that have to meet without an edge. Nearly opaque, because the
-    /// material holds its value down the page where the backdrop does not.
+    /// The ground the Mac sitrep's mail sits on. In light, between the window
+    /// backdrop and a glass card: a card's own value reads as white at the size
+    /// of a page. Nearly opaque, so it is one colour down the page where the
+    /// backdrop is not.
     static let pageGround = Color(
-        light: Color(hex: 0xE9EEF6).opacity(0.85), dark: Color(hex: 0x2D3034).opacity(0.85))
+        light: Color(hex: 0xE0E8F2).opacity(0.85), dark: Color(hex: 0x2D3034).opacity(0.85))
 
     /// Search evidence is distinct from blue selection and unfinished status.
     static let searchMatch = Color(light: Color(hex: 0xFAEDC3), dark: Color(hex: 0x594B29))

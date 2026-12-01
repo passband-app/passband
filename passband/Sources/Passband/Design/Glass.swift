@@ -143,6 +143,16 @@ enum SelectionTone {
     static let hover: Double = 0.55
 }
 
+extension Shape {
+    /// What the window's blue chrome is made of: the rail, the records sidebar
+    /// and the sitrep's head. One definition, so they stay one colour.
+    func sidebarFill(eoFill: Bool = false) -> some View {
+        let style = FillStyle(eoFill: eoFill)
+        return fill(.thinMaterial, style: style)
+            .overlay(fill(Palette.glassTint.opacity(0.5), style: style))
+    }
+}
+
 // MARK: - zone card
 
 /// What a sitrep zone is drawn ON. The zones themselves are shared by every

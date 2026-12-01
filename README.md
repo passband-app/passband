@@ -22,7 +22,7 @@ An email client for Mac and iPhone that reads every message as it arrives, pulls
 Inbox zero every day was never realistic. Passband doesn't ask you to get there. Every email still arrives; Passband works out what each one means for you (a deadline, a package, a person waiting on a reply) and only interrupts you for the handful that actually need you.
 
 <p align="center">
-  <img src="docs/images/readme/sitrep.jpg" width="820" alt="The sitrep: one sentence about your day, the five things that need you, and cards for calendar, shipments, billing and receipts">
+  <img src="docs/images/readme/sitrep.jpg" width="820" alt="Passband's Home page: one sentence about your day, the five things that need you, and cards for calendar, shipments, billing and receipts">
 </p>
 
 It comes in two pieces: **`squelchd`**, a Rust daemon that syncs your mailbox, triages every message and serves the results, and **Passband**, the native app you read it in. The names come from radio: a squelch mutes everything below a threshold, and the passband is the band a filter lets through.

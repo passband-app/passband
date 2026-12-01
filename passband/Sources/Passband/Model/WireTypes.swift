@@ -117,7 +117,7 @@ enum Disposition: String, LenientRawEnum, CaseIterable {
     var hint: String {
         switch self {
         case .surface: "allow: always surface this sender, never mute them"
-        case .squelch: "mute: keep out of the sitrep unless it escalates"
+        case .squelch: "mute: keep off Home unless it escalates"
         case .filtered: "filter: a plain english line decides what gets through, in either direction"
         }
     }

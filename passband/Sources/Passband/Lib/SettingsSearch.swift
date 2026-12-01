@@ -292,7 +292,7 @@ enum SettingsSearch {
         SettingsEntry(
             card: .you,
             title: "Your name",
-            blurb: "The name the sitrep greets you by.",
+            blurb: "The name Passband greets you by.",
             keywords: [
                 "name", "your name", "my name", "display name", "nickname", "greeting",
                 "hello", "profile", "who am i", "you",

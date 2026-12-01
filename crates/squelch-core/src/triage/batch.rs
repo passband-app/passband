@@ -1,11 +1,10 @@
 //! Background triage at half price: the Anthropic Message Batches API behind
 //! the same Messages call the agent already makes.
 //!
-//! A background investigation (the signup backfill, the cutover, a window
-//! re-triage, a refresh of mail already classified) has nobody waiting on it,
-//! and it is most of what triage costs: a new mailbox's first week is a
-//! backlog of hundreds of messages. The batch API bills the same request at
-//! half the price and answers within minutes to hours instead of seconds.
+//! OFF BY DEFAULT (`agent.batch_background`). The batch API bills the same
+//! request at half the price and answers within minutes to hours instead of
+//! seconds, and people do wait on background investigations: a new mailbox's
+//! first load is one, and so is the re-check after the owner replies.
 //! Nothing about the request changes (same model, prompt, schema, effort),
 //! so the decision is the one the synchronous call would have made.
 //!

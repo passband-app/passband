@@ -108,11 +108,12 @@ pub struct AgentConfig {
     /// up to this). Outages do not consume attempts.
     pub outage_retry_secs: u64,
     /// Send background investigations through the Anthropic Message
-    /// Batches API, at half the price (`triage::batch`): the signup
-    /// backfill, the cutover, window re-triages and refreshes, which nobody
-    /// is waiting on. Same request, same decision; it lands minutes later.
-    /// Arrivals, a person's own request, revisits and access checks stay
-    /// synchronous. Ignored on the OpenAI wire.
+    /// Batches API, at half the price (`triage::batch`). OFF by default:
+    /// people do wait on background work. It includes a new mailbox's first
+    /// load and the re-check after the owner replies, and a batch takes
+    /// minutes a turn and may take up to `batch_wait_secs`. Arrivals, a
+    /// person's own request, revisits and access checks stay synchronous
+    /// either way. Ignored on the OpenAI wire.
     pub batch_background: bool,
     /// Background investigations the batch lane holds at once, the size of
     /// its batches: the batch's cached prompt prefix is written once per
@@ -139,7 +140,7 @@ impl Default for AgentConfig {
             archive_access_daily_cap: 50,
             max_attempts: 6,
             outage_retry_secs: 300,
-            batch_background: true,
+            batch_background: false,
             batch_jobs: 50,
             batch_wait_secs: 3600,
         }

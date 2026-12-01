@@ -124,9 +124,9 @@ access_daily_run_cap = 500
 archive_access_daily_cap = 50
 max_attempts = 6
 outage_retry_secs = 300
-# Background investigations through the Message Batches API at half price
-# (see "Batched background triage" below).
-batch_background = true
+# Background investigations through the Message Batches API at half price,
+# and much later: off by default (see "Batched background triage" below).
+batch_background = false
 batch_jobs = 50
 batch_wait_secs = 3600
 
@@ -182,13 +182,20 @@ message activity, never the time a background job ran.
 
 ### Batched background triage
 
-Background investigations go through the Anthropic Message Batches API, which
-bills the same request at half price and answers in minutes rather than
-seconds. Background here means the work nobody is waiting on: the signup
-backfill, the cutover, a window re-triage, refreshes of mail already
-classified. A new mailbox's first week is mostly this work, so it
-is most of what triage costs. Arrivals, a person's own request or correction,
-revisits and access checks stay synchronous.
+Off by default. With `batch_background = true`, background investigations go
+through the Anthropic Message Batches API, which bills the same request at
+half price and answers later: usually minutes for each model turn, with no
+guarantee, and up to `batch_wait_secs` before a batch is cancelled and its
+jobs are queued again.
+
+It is off because background work includes work people wait on: a new
+mailbox's first load, which fills the inbox its owner is looking at, and the
+re-check of a thread after the owner replies. Both would wait on batches.
+The cutover, a window re-triage and refreshes of mail already classified are
+background too. Arrivals, a person's own request or correction, revisits and
+access checks stay synchronous either way, except that an arrival waits while
+its thread has a job in a batch. Turn it on only where that wait is
+acceptable.
 
 Nothing about the request changes (model, prompt, schema, effort), so the
 decision is the one the synchronous call would have made. Only the transport,

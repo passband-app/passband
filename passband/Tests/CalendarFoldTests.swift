@@ -40,6 +40,7 @@ struct CalendarFoldTests {
         looseTitlesDoNotFold()
         anOffsetDoesNotMakeANewStart()
         aRelayedThreadIsOneEvent()
+        aRewordedTitleAtOneStartIsOneEvent()
         print("calendar-fold: \(checks - failures)/\(checks) passed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -134,6 +135,49 @@ struct CalendarFoldTests {
         check(CalendarUpdate.folded([a, b]).map(\.id) == [2], "one start, offset or not")
         let c = row(3, party, "2026-11-13T16:30:00", received: "2026-11-11T07:00:00Z")
         check(CalendarUpdate.folded([a, c]).count == 2, "another wall clock stays apart")
+    }
+
+    static func aRewordedTitleAtOneStartIsOneEvent() {
+        // A booking site's confirmation and its reminder: two threads, and
+        // the same words joined differently.
+        let at = "2026-12-04T10:30:00"
+        let booked = row(
+            1, "Free 20-Minute Intro Call with Coach (Acme Studio)", at,
+            received: "2026-12-01T06:00:00Z", change: "created")
+        let reminder = row(
+            2, "Free 20-Minute Intro Call (Coach) \u{2013} Acme Studio", at,
+            received: "2026-12-01T18:00:00Z", change: "created")
+        check(CalendarUpdate.folded([reminder, booked]).map(\.id) == [1], "one call, the booking's row")
+        check(CalendarUpdate.folded([booked, reminder]).map(\.id) == [1], "in either order")
+        let swapped = row(3, "Acme Studio: Intro Call", at, received: "2026-12-01T19:00:00Z")
+        check(CalendarUpdate.folded([booked, swapped]).map(\.id) == [1], "words in another order")
+        // Each title has a word the other lacks.
+        let nurse = row(
+            4, "Free 20-Minute Intro Call with Nurse (Acme Studio)", at,
+            received: "2026-12-01T19:00:00Z")
+        check(CalendarUpdate.folded([booked, nurse]).count == 2, "another person's call stands")
+        // Only a shared TIMED start: not another time, not a date alone.
+        let later = row(
+            5, "Free 20-Minute Intro Call (Coach) Acme Studio", "2026-12-04T11:30:00",
+            received: "2026-12-01T18:00:00Z")
+        check(CalendarUpdate.folded([booked, later]).count == 2, "another time stands")
+        let day = row(
+            6, "Free 20-Minute Intro Call (Coach) Acme Studio", "2026-12-04",
+            received: "2026-12-01T18:00:00Z")
+        check(CalendarUpdate.folded([booked, day]).count == 2, "a date alone stands")
+        // Two words are too few, and connecting words are not words here.
+        let sam = row(7, "Lunch with Sam", at, received: "2026-12-01T05:00:00Z")
+        let team = row(8, "Sam and team lunch", at, received: "2026-12-01T05:00:00Z")
+        check(CalendarUpdate.folded([sam, team]).count == 2, "two words do not fold")
+        // Records of one message, and news, keep their rows.
+        let sibling = row(
+            9, "Free 20-Minute Intro Call (Coach) Acme Studio", at,
+            received: "2026-12-01T06:00:00Z", message: 1)
+        check(CalendarUpdate.folded([booked, sibling]).count == 2, "one message's records stand")
+        let off = row(
+            10, "Free 20-Minute Intro Call (Coach) Acme Studio", at,
+            received: "2026-12-02T06:00:00Z", change: "cancelled")
+        check(CalendarUpdate.folded([booked, off]).count == 2, "a cancellation keeps its row")
     }
 
     static func aRelayedThreadIsOneEvent() {

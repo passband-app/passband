@@ -2140,6 +2140,31 @@ async fn the_same_browser_can_go_back_and_try_again() {
     assert_eq!(h.rec.lock().unwrap().create_bodies.len(), 1);
 }
 
+/// A wrong code typed in another tab of the same browser is refused, and the
+/// signup already at Google still finishes.
+#[tokio::test]
+async fn a_wrong_code_does_not_end_a_signup_in_another_tab() {
+    let h = Harness::new().await;
+    let (consent, cookie) = h.start_signup("ada").await;
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/signup")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, &cookie)
+        .body(axum::body::Body::from(
+            "invite=ZZZZ-ZZZZ-ZZZZ-ZZZZ&provider=google",
+        ))
+        .unwrap();
+    let (_, _, body) = h.send(req).await;
+    assert!(body.contains("not usable"), "{body}");
+    assert!(!h.invite_is_available().await, "still held");
+
+    let uri = format!("/oauth/callback?code=c1&state={}", state_param(&consent));
+    let (status, _, body) = h.get(&uri, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// A signup the callback has already taken is being finished, so the same
 /// browser's retry cannot free its code and make a second mailbox with it.
 #[tokio::test]

@@ -54,7 +54,8 @@ use crate::state::ControlState;
 pub const PAGE_REQUESTS_PER_MINUTE: f64 = 300.0;
 
 /// The same, for `POST /signup`. A human posts this once, or twice for Gmail
-/// (see [`crate::pages::google_warning`]), and leaves; anything sustained above this is guessing at invite codes.
+/// (see [`crate::pages::google_warning`]), and leaves; anything sustained above
+/// this is guessing at invite codes.
 pub const SIGNUP_REQUESTS_PER_MINUTE: f64 = 20.0;
 
 /// The same, for `GET /console/auth`, in its OWN bucket and tighter than

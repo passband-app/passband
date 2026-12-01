@@ -7,7 +7,8 @@ which runs in-cluster and turns these two calls into a tenant's pod.
 
 ```
 browser ── GET /  ──► signup form (invite code + address)
-        ── POST /signup ──► validate, open session, 303 to Google
+        ── POST /signup ──► validate (Gmail: show the warning guide, then post
+                             again), open session, 303 to Google
         ── Google consent ──►
         ── GET /oauth/callback ──► exchange, CREATE tenant (learn its recipient),
                                    SEAL to it, INSTALL credential, success page

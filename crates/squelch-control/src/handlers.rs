@@ -457,8 +457,16 @@ pub async fn signup(
     // THE HOLD MAY BE THIS BROWSER'S OWN: somebody went to the provider, came
     // Back to read the steps again, and pressed the button a second time. Their
     // earlier attempt is dropped, its code is handed back, and the gate is
-    // asked once more.
+    // asked once more. Only for the code that attempt holds: a wrong one typed
+    // in another tab must not end a signup that is going fine.
     if let (Ok(None), Some(claim)) = (&found, flow_claim(&state, &headers))
+        && matches!(
+            state
+                .store()
+                .invite_held_by(&code_hash, &sessions::fingerprint(&claim.sid))
+                .await,
+            Ok(true)
+        )
         && abandon_signup(&state, &claim.sid, None).await
     {
         found = find().await;

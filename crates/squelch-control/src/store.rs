@@ -855,6 +855,21 @@ impl ControlStore {
         row.map(|r| Ok(r.try_get(0)?)).transpose()
     }
 
+    /// Whether the code with this hash is the one `holder` took. Lets a retry
+    /// tell its own browser's hold from a wrong code or somebody else's hold.
+    pub async fn invite_held_by(&self, code_hash: &str, holder: &str) -> Result<bool> {
+        Ok(self
+            .client()
+            .await?
+            .query_opt(
+                "SELECT 1 FROM invite_codes
+                  WHERE code_hash = $1 AND reserved_by = $2 AND used_at IS NULL",
+                &[&code_hash, &holder],
+            )
+            .await?
+            .is_some())
+    }
+
     /// Hold an available code for one signup session until `until`, atomically.
     ///
     /// THE CHECK AND THE HOLD ARE ONE STATEMENT, and that is the whole point: a

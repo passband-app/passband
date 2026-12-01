@@ -1,27 +1,19 @@
-// Single-colour marks, `currentColor` only, for the signup masthead, tinted
-// contexts, print and stamps. No gradients and nothing translucent: every
-// part is ink or a hole, so the mark works on any ground and in any colour.
+// The single-hue marks, built as polygons and simplified to plain paths.
 //
-// Both keep the icon's reading order at one weight (GAP):
-//
-//   mark-mono  filled. A solid envelope; the passband is a window cut out of
-//              its lower half; the bars stand in that window, growing out of
-//              the floor; the flap is solid and set off by a cut along its
-//              lower edge, so the bell shows as the two flanks rising beside
-//              it, as it does beside the glass in the icon.
-//   mark-line  the same drawing as even strokes: outline, flap edge, the
-//              bell's flanks, and the bars as teeth standing on the floor.
-//
-// Shapes are combined as polygons and simplified to one evenodd path each.
+//   mark-mono   the real drawing in four flat tones of one ink: body, band,
+//               bars, flap. No gradient, no blur; the flap is set off by a
+//               cut along its edge. Two files, light and dark, because the
+//               dark one is tuned (its body is the darker tone), not a re-tint.
+//   mark-stamp  a true single-ink cut-out for stamps, one-colour print and
+//               inline source use (the signup masthead): a solid envelope,
+//               the flap cut thinning to the corners, the band as a window
+//               behind solid bars, the band tone as the same ink at 40%. In
+//               currentColor, so it takes any colour; a tint over a ground is
+//               that ink at that opacity, so it matches on any ground.
 
 import * as G from "./geometry";
 import type { Pt } from "./geometry";
-import { band, cubicPts, diff, inter, quad, rrectRing, toPath, union } from "./poly";
-
-/** The one weight: every cut and every stroke. About 1.5px at 24px tall. */
-export const GAP = 30;
-/** Corner radius of a filled bar's top. */
-const BAR_TOP_R = 14;
+import { band, cubicPts, diff, inter, quad, rrectRing, type Shape, toPath, union } from "./poly";
 
 /** The flap's lower edge, shoulder to shoulder, sampled. */
 export function flapEdge(): Pt[] {
@@ -29,72 +21,93 @@ export function flapEdge(): Pt[] {
   return [f.shoulderL, ...cubicPts(f.shoulderL, f.c1L, f.c2L, f.tip), ...cubicPts(f.tip, f.c2R, f.c1R, f.shoulderR)];
 }
 
+/** The flap's outline from top corner to top corner along its lower edge. */
+function flapLine(): Pt[] {
+  const f = G.FLAP;
+  return [f.topL, ...quad(f.topL, f.cornerL, f.shoulderL, 24), ...flapEdge().slice(1), ...quad(f.shoulderR, f.cornerR, f.topR, 24)];
+}
+
 function flapRing(): Pt[] {
   const f = G.FLAP;
-  return [
-    f.topL,
-    f.topR,
-    ...quad(f.topR, f.cornerR, f.shoulderR),
-    ...flapEdge().reverse().slice(1),
-    ...quad(f.shoulderL, f.cornerL, f.topL),
-  ];
+  return [f.topL, f.topR, ...quad(f.topR, f.cornerR, f.shoulderR), ...flapEdge().reverse().slice(1), ...quad(f.shoulderL, f.cornerL, f.topL)];
 }
 
-const g = GAP;
 const body = () => rrectRing(G.X0, G.TOP, G.X1, G.BOT, G.R);
-const inner = () => rrectRing(G.X0 + g, G.TOP + g, G.X1 - g, G.BOT - g, G.R - g);
-/** The band's region: everything under the bell. */
 const underBell = (): Pt[] => [...G.BELL, [G.X1, G.BOT + 50], [G.X0, G.BOT + 50]];
-/** The bars keep the icon's spacing; their width gives up one GAP to the cut. */
-const pitch = G.BARS[1].x0 - G.BARS[0].x0;
-const centre = (b: G.Bar) => (b.x0 + b.x1) / 2;
 
-/** Filled: solid envelope, window, bars from the floor, solid flap with a cut edge. */
-export function monoPath(): string {
-  const bw = pitch - g;
-  const hollow = inter(underBell(), inner());
-  const bars = G.BARS.map((b) => {
-    const x0 = centre(b) - bw / 2,
-      x1 = centre(b) + bw / 2;
-    // The icon's stepped heights, but never closer than one GAP to the bell.
-    const top = Math.max(b.top, Math.max(G.bellY(x0), G.bellY(x1)) + g);
-    return rrectRing(x0, top, x1, G.BOT - g + 2, Math.min(bw / 2, BAR_TOP_R), 0);
-  });
-  const cut = band(flapEdge(), g);
-  // Clipped to the body: the icon's flap corners sit a hair outside the body's
-  // rounded corners, which glass hides and a single colour would show as nubs.
-  return toPath(inter(diff(union(diff(body(), hollow), ...bars, flapRing()), cut), body()));
-}
+// ---- mark-mono ---------------------------------------------------------------
+/** Width of the cut that sets the flap off, in canvas units. */
+const MONO_CUT = 14;
 
-/** Line: outline, flap edge, the bell's flanks, bars as teeth on the floor. */
-export function linePath(): string {
-  const fe = flapEdge();
-  const flapZone = union(flapRing(), band(fe, 3 * g)); // the flap plus one GAP of clearance
-  const outline = diff(body(), inner());
-  const flapLine = inter(band(fe, g), body());
-  const flanks = diff(inter(band(G.BELL, g), inner()), flapZone);
-  const teeth = G.BARS.map((b) => {
-    const cx = centre(b);
-    // One stroke wide, round top; clear of the bell line by a GAP.
-    const top = Math.max(b.top, Math.max(G.bellY(cx - g / 2), G.bellY(cx + g / 2)) + 1.5 * g);
-    return rrectRing(cx - g / 2, top, cx + g / 2, G.BOT - g + 2, g / 2, 0);
-  });
-  return toPath(union(outline, flapLine, flanks, diff(union(...teeth), flapZone)));
-}
+export type MonoTones = { body: string; band: string; bars: string; flap: string };
 
-/** The line mark in two parts, so the bars can take their own colour. */
-export function lineParts(): { frame: string; teeth: string } {
-  const fe = flapEdge();
-  const flapZone = union(flapRing(), band(fe, 3 * g));
-  const teeth = G.BARS.map((b) => {
-    const cx = centre(b);
-    const top = Math.max(b.top, Math.max(G.bellY(cx - g / 2), G.bellY(cx + g / 2)) + 1.5 * g);
-    return rrectRing(cx - g / 2, top, cx + g / 2, G.BOT - g, g / 2, 0);
-  });
-  const frame = union(
-    diff(body(), inner()),
-    inter(band(fe, g), body()),
-    diff(inter(band(G.BELL, g), inner()), flapZone),
+/** Four disjoint regions; the cut along the flap is a true hole. */
+export function monoMark(t: MonoTones): string {
+  const b = body();
+  const cut = inter(band(flapLine(), MONO_CUT), b);
+  const flap = inter(flapRing(), b);
+  const bars = union(...G.BARS.map((x) => rrectRing(x.x0, x.top, x.x1, x.base, x.r)));
+  const bandArea = inter(underBell(), b);
+  const p = (s: Shape, fill: string) => `<path fill="${fill}" fill-rule="evenodd" d="${toPath(s)}"/>`;
+  return (
+    p(diff(b, bandArea, flap, cut), t.body) +
+    p(diff(bandArea, bars, flap, cut), t.band) +
+    p(diff(bars, flap, cut), t.bars) +
+    p(diff(flap, cut), t.flap)
   );
-  return { frame: toPath(frame), teeth: toPath(diff(union(...teeth), flapZone)) };
+}
+
+// ---- mark-stamp ------------------------------------------------------------------
+// Weights, in canvas units: the flap cut swells to CUT_MAX at its low point
+// and thins to CUT_MIN at the corners; the rim is lighter at the sides than at
+// the floor; the gaps between bars are finer than the cut.
+const CUT_MAX = 40;
+const CUT_MIN = 6;
+const RIM_SIDE = 22;
+const RIM_FLOOR = 36;
+const BAR_GAP = 16;
+/** The band's tone, as a fraction of the ink. */
+export const STAMP_TONE = 0.4;
+
+/** A polyline thickened to a width that varies along it: w(t), t from 0 to 1. */
+function taper(pts: Pt[], w: (t: number) => number): Pt[] {
+  let len = 0;
+  const acc = pts.map((p, i) => (i ? (len += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1])) : 0));
+  const side = (s: number) =>
+    pts.map((p, i) => {
+      const a = pts[Math.max(0, i - 1)],
+        b = pts[Math.min(pts.length - 1, i + 1)];
+      const dx = b[0] - a[0],
+        dy = b[1] - a[1];
+      const l = Math.hypot(dx, dy) || 1;
+      const d = (s * w(acc[i] / len)) / 2;
+      return [p[0] + (dy / l) * d, p[1] - (dx / l) * d] as Pt;
+    });
+  return [...side(1), ...side(-1).reverse()];
+}
+
+/** The stamp's two regions: ink, and the band tone. */
+export function stampPaths(): { ink: string; tone: string } {
+  const b = body();
+  const cut = inter(taper(flapLine(), (t) => CUT_MIN + (CUT_MAX - CUT_MIN) * Math.pow(Math.sin(Math.PI * t), 2.2)), b);
+  const floorTop = G.BOT - RIM_FLOOR;
+  const inner = rrectRing(G.X0 + RIM_SIDE, G.TOP + RIM_SIDE, G.X1 - RIM_SIDE, floorTop, G.R - RIM_SIDE, Math.max(4, G.R - RIM_FLOOR));
+  const window = inter(underBell(), inner);
+  const pitch = G.BARS[1].x0 - G.BARS[0].x0;
+  const bw = pitch - BAR_GAP;
+  const bars = union(
+    ...G.BARS.map((x) => {
+      const cx = (x.x0 + x.x1) / 2,
+        x0 = cx - bw / 2,
+        x1 = cx + bw / 2;
+      // The icon's stepped heights, kept clear of the bell by a little more than a gap.
+      const top = Math.max(x.top, Math.max(G.bellY(x0), G.bellY(x1)) + BAR_GAP * 1.25);
+      return rrectRing(x0, top, x1, floorTop + 2, Math.min(bw / 2, 18), 0);
+    }),
+  );
+  const flap = union(inter(flapRing(), b));
+  return {
+    ink: toPath(diff(union(diff(b, window), bars, flap), cut)),
+    tone: toPath(diff(window, bars, flap, cut)),
+  };
 }

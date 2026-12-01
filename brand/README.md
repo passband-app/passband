@@ -6,15 +6,20 @@ the Icon Composer bundles, and `build.sh` rasterizes them. Edit the
 generator, never the output.
 
 ```sh
-./brand/build.sh             # regenerate everything under brand/
-./brand/build.sh --install   # also copy into the site and the app (reviewed step)
+./brand/build.sh                  # regenerate everything under brand/
+./brand/build.sh --video          # also export the motion set as mp4 and gif (not committed)
+./brand/build.sh --install        # also copy into the site (reviewed step)
+./brand/build.sh --install-app    # also copy the icon document into the app
+./brand/build.sh --install-email  # also copy the raster marks the emails use
 ```
 
 Needs macOS with Xcode 26 (`ictool`, inside Icon Composer, renders the app
 icon with the system glass), Google Chrome (the vectors use SVG filters and
-transparency), `ffmpeg`, and `bun`. `bun install` in this directory fetches the
-two dev dependencies: `fontkit` (outlines the name from the site's font) and
-`polygon-clipping` (the single-colour marks are polygon booleans).
+transparency), `ffmpeg`, and `bun`; `--video` also needs `node`. `bun install`
+in this directory fetches the dev dependencies: `fontkit` (outlines the name
+from the site's font), `polygon-clipping` (the single-hue marks are polygon
+booleans) and `playwright-core` (drives Chrome to step the animations for
+video).
 
 ## The mark
 
@@ -49,20 +54,24 @@ body turns to ice), with one even pale outline all the way round. No drawn
 highlights, sheens, bevels or shadows. Lighting is the renderer's job, and
 baked into a flat file it looks cheap.
 
-### Single colour
+### Variants
 
-`mark-mono.svg` and `mark-line.svg` use `currentColor` only, with nothing
-translucent, so they take any colour on any ground. Both use one weight for
-every cut and stroke (`GAP` in `lib/mono.ts`, about 1.5px at 24px tall).
+The mark and the horizontal and stacked lockups come in three dressings, plus
+a stamp. Each carries the same drawing in the same 3:2 frame, so swapping one
+for another never shifts a layout.
 
-- **mono**: a solid envelope; the passband is a window cut out of the lower
-  half, the bars stand in it growing out of the floor, and the flap is solid,
-  set off by a cut along its lower edge. The bell shows as its two flanks
-  rising beside the flap, as it does beside the glass in the icon.
-- **line**: the same drawing in even strokes: outline, flap edge, the bell's
-  flanks, and the bars as teeth on the floor.
+| variant | what it is | when to use it |
+|---|---|---|
+| **colour** (`mark`, `lockup-*`) | the full drawing: gradients, frosted flap; the name in the body's blue ramp | the default, everywhere colour is available |
+| **blue** (`*-blue`) | the full drawing in the body's one blue, the name in the same ramp | where one hue is wanted but colour is welcome: a blue-only layout, a tinted panel |
+| **mono** (`*-mono`) | four flat tones of the ink (body, band, bars, flap), no gradient or blur; the flap set off by a cut; the name in ink | neutral or printed contexts, anywhere colour would compete |
+| **stamp** (`mark-stamp`) | a true single-ink cut-out in `currentColor`: solid envelope, a flap cut that thins to the corners, solid bars standing in a window, the band as the same ink at 40% | rubber stamps, one-colour print, and inline source (the signup masthead); takes any colour |
 
-Each is one evenodd path of about 3KB, small enough to paste inline.
+Mono ships as a light and a dark file because the dark one is tuned, not a
+re-tint: on dark the body is the darker tone and the flap the palest. The
+stamp is `currentColor` with one 40% region; a tint over a ground is the ink
+at that opacity, so it matches on any ground. For screen-free printing, drop
+the 40% region.
 
 ## Palette
 
@@ -87,7 +96,7 @@ Each is one evenodd path of about 3KB, small enough to paste inline.
 | flap, flat files | `#809db5` | the dark flap as the glass renders it |
 | name, on light | `#3d8fbd` to `#16577a` | the body's own ramp, ascenders to baseline |
 | name, on dark | `#a6d8f2` to `#5aa8d6` | the same ramp lifted for dark grounds |
-| ink, on light | `#1d2430` | the site's ink; the single-colour marks |
+| ink, on light | `#1d2430` | the site's ink; mono and stamp |
 | ink, on dark | `#e9eef5` | the site's ink on its night palette |
 
 Dark is its own palette, not the day envelope on a dark tile. The scene goes
@@ -108,17 +117,19 @@ it is unchanged by the split.
 | `svg/icon.svg`, `svg/icon-dark.svg` | full-bleed square tile, flat flap; dark in the dusk palette | where a vector is required |
 | `svg/icon-small.svg`, `svg/icon-small-dark.svg` | the same without bars | favicons |
 | `svg/mark.svg`, `png/mark-N.png` | the envelope alone, full colour, transparent ground | light and dark surfaces alike |
-| `svg/mark-mono.svg`, `png/mark-mono[-white]-N.png` | single colour, filled | signup masthead, tinted contexts, print, stamps |
-| `svg/mark-line.svg`, `png/mark-line[-white]-N.png` | single colour, even strokes | as above, where a lighter mark suits |
-| `svg/wordmark[-on-dark].svg` | the name, outlined | |
-| `svg/lockup-horizontal[-on-dark].svg` | mark left, name right | headers, email, the site's nav |
-| `svg/lockup-stacked[-on-dark].svg` | mark over name | splash, about pages, print |
-| `png/wordmark*`, `png/lockup*` | the above at 512, 1024, 2048 wide | email and anywhere SVG is not rendered |
-| `motion/*.svg` | the animations | see below |
-| `motion/preview.html` | the four animations at two sizes on light and dark | open from disk |
+| `svg/mark-blue[-on-dark].svg`, `png/mark-blue*` | the blue variant | see Variants |
+| `svg/mark-mono[-on-dark].svg`, `png/mark-mono*` | the mono variant | see Variants |
+| `svg/mark-stamp.svg`, `png/mark-stamp[-white]-N.png` | the stamp, `currentColor` | see Variants |
+| `svg/wordmark[-on-dark].svg` | the name, outlined, in the blue ramp | |
+| `svg/lockup-horizontal[-blue\|-mono][-on-dark].svg` | mark left, name right | headers, the site's nav |
+| `svg/lockup-stacked[-blue\|-mono][-on-dark].svg` | mark over name | splash, about pages, print |
+| `png/wordmark*`, `png/lockup*` | the above at 512, 1024, 2048 wide | anywhere SVG is not rendered |
+| `motion/*.svg` | the animations, in three dressings | see Motion |
+| `motion/preview.html` | every animation in every dressing, with replay | open from disk |
+| `motion/video/` | mp4 and gif exports, from `--video`; not committed | social posts, release notes |
 
 The `ictool` renders are Display P3; `build.sh` matches every PNG to sRGB.
-Mono PNGs come in ink (`#1d2430`) and white.
+Stamp PNGs come in ink (`#1d2430`) and white. On-dark PNGs are transparent.
 
 ### Sizes and proportions
 
@@ -148,41 +159,88 @@ Mono PNGs come in ink (`#1d2430`) and white.
 At 32px and under, the seven bars are a few pixels of stripes. Those sizes use
 the drawing without them: `Passband-small.icon` for the rasters, and
 `icon-small*.svg` for favicons. At 48px and up the bars stay. The
-single-colour marks hold down to about 20px tall; below that use the icon.
+mono and stamp marks hold down to about 20px tall; below that use the icon.
 
 ## Motion
 
-Four animated SVGs, each self-contained (CSS keyframes, no script, nothing
-external), built from the same geometry. Only the bars move, sliding through
-the floor rather than scaling, so their rounded tops keep their shape. With
-reduced motion turned on, each rests on its finished frame. All motion eases
-gently with small amplitudes: no bounces, spins or glows.
+Self-contained animated SVGs (CSS keyframes, no script, nothing external),
+built from the same geometry as everything else. With reduced motion turned
+on, each rests on its finished frame. Motion stays quiet: gentle easing, small
+amplitudes, overlapping starts; no bounces, spins, glows or overshoot.
+
+The envelope's own parts move, each on its own timing: the bars slide through
+the floor they stand on (clipped there, so their rounded tops keep their
+shape); the band swells or settles a touch from the floor; the glow (the
+band's copy under the frosted flap) brightens or dims; the flap lifts a few
+units and settles, hinged on its top edge.
+
+Each comes in three dressings: `name.svg` (the bare mark, transparent),
+`name-tile.svg` (the app icon on its light tile) and `name-dusk.svg` (the dusk
+icon on the dark tile). The flap there is the flat frosted flap: in motion it
+reads as frosted glass, but it does not carry the glass's rim light or
+refraction, which only the system renderer draws.
 
 | file | length | what happens | use it for |
 |---|---|---|---|
-| `intro.svg` | once, about 1.1s | the bars rise from the floor, centre first, then outward | first launch, onboarding, the site hero |
-| `tuning.svg` | loops every 2.8s | each bar breathes on its own phase, dipping a little and returning; never above its resting height, so never outside the bell | loading, syncing, working |
-| `received.svg` | once, about 0.9s | the centre bar brightens and the pulse travels outward, then settles | new mail, success |
-| `quiet.svg` | once, about 1s | the bars sink into the floor, outer ones first; the band stays lit | all clear, inbox empty |
+| `intro` | once, 1.4s | the band comes up from a little below; the bars rise centre first; the flap, lifted at the start, settles shut last as the glow under it comes up | first launch, onboarding, the site hero |
+| `tuning` | loops | a live spectrum: each bar breathes on its own period (1.9 to 3.4s, no two alike, none a multiple of another), so it never falls into a wave and never shows a seam; the band and glow drift on slower periods; nothing rises above its resting height | loading, syncing, working |
+| `received` | once, 1.2s | the flap eases open a few units as the centre bar lights; the light passes outward through the bars, the band swells a touch, and the flap settles shut | new mail, success |
+| `quiet` | once, 1.4s | the bars sink into the floor, outer ones first; the flap lifts a hair and settles; the glow dims slightly and stays | all clear, inbox empty |
+| `announce` | once, 3.5s | the old icon becomes the new one (below) | What's New, the site, social posts |
+
+`announce.svg` (light tile) and `announce-dusk.svg` (dark tile) introduce the
+new icon to people who know the old one, by transforming the old icon's own
+parts rather than crossfading two pictures:
+
+| time | beat |
+|---|---|
+| 0 to 0.45s | the old icon at rest: thirteen blue bars under the bandpass line on the grey-blue tile |
+| 0.45 to 1.45s | seven of the bars travel and resize into the new seven, centre first; the other six fold down into the line, drifting inward |
+| 0.7 to 1.8s | the tile warms from grey-blue to off-white |
+| 0.8 to 1.3s | the line fills down beneath itself into a solid hill on its baseline |
+| 1.3 to 1.9s | the hill draws in and reshapes into the band, warming from the line's blue to the band's peach as it goes |
+| 1.9 to 2.45s | the blue body rises from the floor behind the band |
+| 2.42 to 3.25s | the frosted flap swings down over the top and settles |
+| 3.25s on | the new icon at rest, matching the static tile icon |
+
+The line-to-band morph animates the path's `d` in CSS; browsers that cannot
+(older Safari) show the band in its final shape during that beat, and the rest
+of the story still plays.
+
+`./build.sh --video` exports, into `motion/video/`: `announce.mp4` and
+`announce-dusk.mp4` (1080 square, 30fps, held at start and end, about 250KB
+each), `announce.gif` (480, about 2MB), and 1080 mp4s of the four others on the
+light tile. `export-motion.ts` seeks every CSS animation to each frame's time
+in Chrome and screenshots it, so frames are exact rather than sampled from a
+playing animation.
 
 ## Installed copies
 
-Applied by `./build.sh --install` only. Do not edit the copies.
+Applied by `./build.sh --install`, `--install-app` and `--install-email` only. Do not edit the
+copies.
 
 | destination | source | why |
 |---|---|---|
 | `passband-site/icon.svg` | `svg/icon-small.svg` | favicon; favicons render at 16 to 32px |
 | `passband-site/icon-dark.svg` | `svg/icon-small-dark.svg` | favicon on dark |
-| `passband-site/mark.svg` | `svg/mark.svg` | the nav and footer mark; also read by `og/build.sh` |
-| `passband-site/mark.png` | `png/mark-512.png` | email. No mail client renders SVG |
-| `passband-site/mark-light.png` | `png/mark-512.png` | the name the current invite email uses; the new mark reads on light and dark |
+| `passband-site/mark.svg` | `svg/mark.svg` | the mark on its own |
 | `passband-site/icon-180.png` | `png/icon-square-180.png` | `apple-touch-icon` |
 | `passband-site/icon-512.png` | `png/icon-square-512.png` | link unfurls |
-| `passband/Passband.icon/` | `icon/Passband.icon/` | the app icon, Mac and iOS (replaced whole) |
+| `passband-site/lockup.svg` | `svg/lockup-horizontal.svg` | the site header |
+| `passband-site/lockup-on-dark.svg` | `svg/lockup-horizontal-on-dark.svg` | the site header on dark; also read by `og/build.sh` |
+| `passband-site/mark-mono.svg` | `svg/mark-mono.svg` | the site footer |
+| `passband-site/mark-mono-on-dark.svg` | `svg/mark-mono-on-dark.svg` | the site footer on dark |
+| `passband/Passband.icon/` (`--install-app`) | `icon/Passband.icon/` | the app icon, Mac and iOS (replaced whole) |
+| `passband-site/mark.png` (`--install-email`) | `png/mark-512.png` | email. No mail client renders SVG |
+| `passband-site/mark-light.png` (`--install-email`) | `png/mark-512.png` | the name the current invite email uses; the new mark reads on light and dark |
+
+The email copies are a separate step because the email templates size the
+mark for the old 1024x557 mark: install them in the same change that sets the
+templates' image sizes to 3:2.
 
 Not automatic: the signup masthead in `crates/squelch-control/src/pages.rs`
 (`MARK`) inlines a single-colour mark, because those pages serve under
-`default-src 'none'`. Paste `svg/mark-mono.svg`'s path there by hand.
+`default-src 'none'`. Paste `svg/mark-stamp.svg`'s two paths there by hand.
 
 The site's social card is separate: `og/` renders `passband-site/og.png` from
 the site's copy of `mark.svg` (`./brand/og/build.sh`). Link unfurlers cache

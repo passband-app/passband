@@ -12,7 +12,7 @@ import { rdp } from "./poly";
 
 /** The band with its bell simplified to within a fifth of a unit: the icon
     bundle keeps every sample, the flat files do not need 600 of them. */
-const BAND_FLAT =
+export const BAND_FLAT =
   `M${G.n(G.X0)},${G.n(G.FLOOR)} ${G.polyline(rdp(G.BELL, 0.2))} L${G.n(G.X1)},${G.n(G.BOT - G.R)} ` +
   `Q${G.n(G.X1)},${G.n(G.BOT)} ${G.n(G.X1 - G.R)},${G.n(G.BOT)} L${G.n(G.X0 + G.R)},${G.n(G.BOT)} ` +
   `Q${G.n(G.X0)},${G.n(G.BOT)} ${G.n(G.X0)},${G.n(G.BOT - G.R)} Z`;
@@ -84,6 +84,10 @@ export type FlatOpts = {
   /** Replace the static bars: called once for the sharp layer and once for the
       blurred copy under the flap. The motion set uses this to animate both. */
   drawBars?: (layer: "sharp" | "blur") => string;
+  /** Class hooks for the motion set: ev-body, ev-band, ev-glow (the band's
+      copy under the flap, drawn as its own path instead of a <use>), and
+      ev-flap round the whole flap. Off, the markup is unchanged. */
+  hooks?: boolean;
 };
 
 export function staticBars(pal: FlatPalette = LIGHT_FLAT): string {
@@ -118,16 +122,20 @@ export function flatEnvelope(o: FlatOpts = {}): { defs: string; body: string } {
   const under =
     `<rect x="${G.n(G.X0 - pad)}" y="${G.n(G.TOP - pad)}" width="${G.n(G.X1 - G.X0 + 2 * pad)}" ` +
     `height="${G.n(G.BOT - G.TOP + pad)}" fill="url(#${b})"/>`;
+  const k = o.hooks;
+  const glow = k ? `<path class="ev-glow" d="${BAND_FLAT}" fill="url(#${h})"/>` : `<use href="#${id}band"/>`;
   const body =
-    `<path d="${G.BODY_PATH}" fill="url(#${b})"/>` +
-    `<path id="${id}band" d="${BAND_FLAT}" fill="url(#${h})"/>` +
+    `<path${k ? ' class="ev-body"' : ""} d="${G.BODY_PATH}" fill="url(#${b})"/>` +
+    `<path id="${id}band"${k ? ' class="ev-band"' : ""} d="${BAND_FLAT}" fill="url(#${h})"/>` +
     bars("sharp") +
+    (k ? `<g class="ev-flap">` : "") +
     `<g clip-path="url(#${fc})">` +
-    `<g filter="url(#${fb})">${under}<use href="#${id}band"/>${bars("blur")}</g>` +
+    `<g filter="url(#${fb})">${under}${glow}${bars("blur")}</g>` +
     // Drawn at double width inside the clip, so the outline sits wholly on
     // the flap and never widens the envelope.
     `<path d="${G.FLAP_PATH}" fill="none" stroke="${pal.edge.color}" stroke-width="${pal.edge.width * 2}" ` +
     `stroke-opacity="${pal.edge.opacity}"/>` +
-    `</g>`;
+    `</g>` +
+    (k ? `</g>` : "");
   return { defs, body };
 }

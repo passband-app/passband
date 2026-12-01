@@ -69,3 +69,31 @@ export const NAME_RAMP = { light: ["#3d8fbd", "#16577a"], dark: ["#a6d8f2", "#5a
 /** Type colours, the site's: ink on light surfaces, ink on dark. */
 export const INK = "#1d2430";
 export const INK_ON_DARK = "#e9eef5";
+
+/** A flat tint: k of `hex` over `ground`. The same as `hex` at opacity k. */
+export function tint(hex: string, ground: string, k: number): string {
+  const c = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16);
+  return "#" + [1, 3, 5].map((i) => Math.round(c(hex, i) * k + c(ground, i) * (1 - k)).toString(16).padStart(2, "0")).join("");
+}
+
+/** The dark ground the on-dark variants are tuned for (the site's night). */
+export const DARK_GROUND = "#0e141d";
+
+// ---- single-hue variants ---------------------------------------------------
+/** mark-mono: four flat tones of the ink. Dark is tuned, not a re-tint: there
+    the body is the darker tone and the flap the palest. */
+export const MONO_TONES = {
+  light: { body: INK, band: tint(INK, "#ffffff", 0.3), bars: tint(INK, "#ffffff", 0.62), flap: tint(INK, "#ffffff", 0.1) },
+  dark: {
+    body: tint(INK_ON_DARK, DARK_GROUND, 0.3),
+    band: tint(INK_ON_DARK, DARK_GROUND, 0.8),
+    bars: tint(INK_ON_DARK, DARK_GROUND, 0.5),
+    flap: tint(INK_ON_DARK, DARK_GROUND, 0.95),
+  },
+};
+
+/** mark-blue: the full drawing (gradients, frosted flap) in the body's blue. */
+export const BLUE = {
+  light: { body: ["#3d8fbd", "#16577a"], band: ["#d6ecf8", "#a9d2ea"], bars: "#16577a", barOpacity: 0.4, ice: "#eef7fc", edge: "#ffffff" },
+  dark: { body: ["#3d8fbd", "#1f5d86"], band: ["#cfe9f8", "#94c9e8"], bars: "#0b2a44", barOpacity: 0.42, ice: "#e3f2fa", edge: "#eef7fc" },
+} as const;

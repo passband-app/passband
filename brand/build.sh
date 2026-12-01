@@ -2,20 +2,29 @@
 # Regenerates every brand asset under brand/: the Icon Composer bundles, the
 # vectors, the motion set, and the PNGs.
 #
-#   ./brand/build.sh             generate and rasterize, touching only brand/
-#   ./brand/build.sh --install   also copy the results into the site and app
+#   ./brand/build.sh                  generate and rasterize, touching only brand/
+#   ./brand/build.sh --video          also export the motion set as mp4 and gif
+#                                     into brand/motion/video/ (not committed)
+#   ./brand/build.sh --install        also copy into the site
+#   ./brand/build.sh --install-app    also copy the icon document into the app
+#   ./brand/build.sh --install-email  also copy the raster marks the emails use
 #
-# Needs macOS with Xcode 26 (ictool renders the app icon with the real glass),
-# Google Chrome (the vectors, which use filters and alpha), ffmpeg, and bun.
+# Flags combine. Needs macOS with Xcode 26 (ictool renders the app icon with
+# the real glass), Google Chrome (the vectors, which use filters and alpha),
+# ffmpeg, and bun; --video also needs node.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-install=0
-case "${1:-}" in
-  --install) install=1 ;;
-  "") ;;
-  *) echo "usage: $0 [--install]" >&2; exit 2 ;;
-esac
+install=0 install_app=0 install_email=0 video=0
+for arg in "$@"; do
+  case "$arg" in
+    --install) install=1 ;;
+    --install-app) install_app=1 ;;
+    --install-email) install_email=1 ;;
+    --video) video=1 ;;
+    *) echo "usage: $0 [--video] [--install] [--install-app] [--install-email]" >&2; exit 2 ;;
+  esac
+done
 
 IC="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -113,38 +122,92 @@ height_for() { # file width
 
 for w in 256 512 1024; do
   h=$(height_for mark.svg "$w")
-  shoot svg/mark.svg "png/mark-${w}.png" "$w" "$h"
-  for m in mark-mono mark-line; do
-    shoot "svg/$m.svg" "png/${m}-${w}.png" "$w" "$h" "#1d2430"
-    shoot "svg/$m.svg" "png/${m}-white-${w}.png" "$w" "$h" "#ffffff"
+  for m in mark mark-blue mark-blue-on-dark mark-mono mark-mono-on-dark; do
+    shoot "svg/$m.svg" "png/${m}-${w}.png" "$w" "$h"
   done
+  # The stamp is currentColor: ink and white.
+  shoot svg/mark-stamp.svg "png/mark-stamp-${w}.png" "$w" "$h" "#1d2430"
+  shoot svg/mark-stamp.svg "png/mark-stamp-white-${w}.png" "$w" "$h" "#ffffff"
 done
-for f in wordmark wordmark-on-dark lockup-horizontal lockup-horizontal-on-dark lockup-stacked lockup-stacked-on-dark; do
+for f in wordmark wordmark-on-dark; do
   for w in 512 1024 2048; do
     shoot "svg/$f.svg" "png/${f}-${w}.png" "$w" "$(height_for "$f.svg" "$w")"
+  done
+done
+for kind in horizontal stacked; do
+  for v in "" -blue -mono; do
+    for g in "" -on-dark; do
+      f="lockup-${kind}${v}${g}"
+      for w in 512 1024 2048; do
+        shoot "svg/$f.svg" "png/${f}-${w}.png" "$w" "$(height_for "$f.svg" "$w")"
+      done
+    done
   done
 done
 
 echo "rasterized $(ls png | wc -l | tr -d ' ') PNGs"
 
+# ---- motion as video ----------------------------------------------------------
+# Social posts and release notes cannot play SVG. export-motion.ts seeks each
+# animation frame by frame in Chrome and encodes with ffmpeg: 1080 square mp4s
+# of the tile dressings, both announce versions, and a 480 gif of announce.
+if [ "$video" -eq 1 ]; then
+  command -v node >/dev/null || { echo "node not on PATH (needed for --video)" >&2; exit 1; }
+  mkdir -p motion/video
+  m="$PWD/motion"; v="$PWD/motion/video"
+  cat > "$tmp/jobs.json" <<JOBS
+[
+  {"mode":"video","input":"$m/announce.svg","output":"$v/announce.mp4","seconds":3.5,"hold":[0.6,1.2],"ground":"#ffffff"},
+  {"mode":"video","input":"$m/announce-dusk.svg","output":"$v/announce-dusk.mp4","seconds":3.5,"hold":[0.6,1.2],"ground":"#0e141d"},
+  {"mode":"gif","input":"$m/announce.svg","output":"$v/announce.gif","seconds":3.5,"hold":[0.6,1.2],"ground":"#ffffff"},
+  {"mode":"video","input":"$m/intro-tile.svg","output":"$v/intro.mp4","seconds":1.4,"hold":[0.5,1],"ground":"#ffffff"},
+  {"mode":"video","input":"$m/tuning-tile.svg","output":"$v/tuning.mp4","seconds":8,"hold":[0,0],"ground":"#ffffff"},
+  {"mode":"video","input":"$m/received-tile.svg","output":"$v/received.mp4","seconds":1.25,"hold":[0.5,1],"ground":"#ffffff"},
+  {"mode":"video","input":"$m/quiet-tile.svg","output":"$v/quiet.mp4","seconds":1.5,"hold":[0.5,1],"ground":"#ffffff"}
+]
+JOBS
+  node export-motion.ts "$tmp/jobs.json" 2>&1 | grep -v -i "warning" || true
+fi
+
 # ---- install -----------------------------------------------------------------
-# Off unless asked for: rolling a new mark into the site, the emails and the
-# app is a reviewed step of its own. See README.md, "Installed copies".
+# Off unless asked for: rolling a new mark into the site is a reviewed step of
+# its own. See README.md, "Installed copies".
 if [ "$install" -eq 1 ]; then
   site=../passband-site
   # Favicons render at 16 to 32px, so they get the drawing without bars.
-  cp svg/icon-small.svg          "$site/icon.svg"
-  cp svg/icon-small-dark.svg     "$site/icon-dark.svg"
-  cp svg/mark.svg                "$site/mark.svg"
-  # Raster marks for email: no mail client renders SVG. The new mark reads on
-  # light and dark mail alike, so both published names carry it.
-  cp png/mark-512.png            "$site/mark.png"
-  cp png/mark-512.png            "$site/mark-light.png"
+  cp svg/icon-small.svg                 "$site/icon.svg"
+  cp svg/icon-small-dark.svg            "$site/icon-dark.svg"
+  cp svg/mark.svg                       "$site/mark.svg"
   # apple-touch-icon and link unfurls want a full-bleed square.
-  cp png/icon-square-180.png     "$site/icon-180.png"
-  cp png/icon-square-512.png     "$site/icon-512.png"
-  # The app's Icon Composer document, Mac and iOS.
-  rsync -a --delete icon/Passband.icon/ ../passband/Passband.icon/
-  echo "installed into passband-site/ and passband/Passband.icon"
+  cp png/icon-square-180.png            "$site/icon-180.png"
+  cp png/icon-square-512.png            "$site/icon-512.png"
+  # The site's header lockups.
+  cp svg/lockup-horizontal.svg          "$site/lockup.svg"
+  cp svg/lockup-horizontal-on-dark.svg  "$site/lockup-on-dark.svg"
+  # The footer's quiet envelope.
+  cp svg/mark-mono.svg                  "$site/mark-mono.svg"
+  cp svg/mark-mono-on-dark.svg          "$site/mark-mono-on-dark.svg"
+  echo "installed into passband-site/ (re-render the social card: ./brand/og/build.sh)"
   echo "not automatic: the signup masthead's inline mark in crates/squelch-control/src/pages.rs"
+fi
+
+# ---- install for the app -------------------------------------------------------
+# The app's Icon Composer document, Mac and iOS. Separate from the site so each
+# surface can change in its own reviewed step.
+if [ "$install_app" -eq 1 ]; then
+  rsync -a --delete icon/Passband.icon/ ../passband/Passband.icon/
+  echo "installed passband/Passband.icon"
+fi
+
+# ---- install for email ------------------------------------------------------------
+# Separate from --install: the email templates set the mark's size in their
+# markup for the old 1024x557 mark, so these copies need the templates' width
+# and height updated to 3:2 in the same change.
+if [ "$install_email" -eq 1 ]; then
+  site=../passband-site
+  # No mail client renders SVG. The mark reads on light and dark mail alike,
+  # so both published names carry it.
+  cp png/mark-512.png "$site/mark.png"
+  cp png/mark-512.png "$site/mark-light.png"
+  echo "installed passband-site/mark.png and mark-light.png (update the templates' img sizes to 3:2)"
 fi

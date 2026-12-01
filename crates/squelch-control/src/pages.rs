@@ -606,6 +606,11 @@ body.auth::before {{ content: ""; position: fixed; inset: 0; z-index: -1; pointe
 .auth .providers .rig-label {{ display: block; padding: 0.8rem 1.1rem 0.7rem; color: var(--faintest);
   font-size: 0.68rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   border-bottom: 1px solid var(--slot-rule); }}
+.auth .heads-up {{ padding: 0.9rem 1.1rem; border-bottom: 1px solid var(--slot-rule);
+  font-size: 0.875rem; line-height: 1.5; }}
+.auth .heads-up p {{ margin: 0; }}
+.auth .heads-up p + p {{ margin-top: 0.5rem; }}
+.auth .heads-up strong {{ color: var(--ink); font-weight: 600; }}
 .auth .provider-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }}
 .auth .provider-grid button:only-child {{ grid-column: 1 / -1; }}
 .auth .provider-grid button {{ gap: 0.65rem; padding: 1.05rem 1rem; font-size: 1rem; }}
@@ -848,8 +853,8 @@ pub fn signup_form_with(
 {label_html}</div>
 <div class="rig providers" role="group" aria-labelledby="providers-label">
 <span class="rig-label" id="providers-label">Connect your mail</span>
-<div class="provider-grid">
-<button type="submit" name="provider" value="google" aria-label="Connect Gmail">{gmail_mark}<span>Gmail</span></button>
+{GOOGLE_WARNING_NOTE}<div class="provider-grid">
+<button type="submit" name="provider" value="google" aria-label="Connect Gmail" aria-describedby="google-warning">{gmail_mark}<span>Gmail</span></button>
 {outlook_button}</div>
 </div>
 </form>
@@ -897,6 +902,23 @@ pub fn signup_form_with(
         ),
     )
 }
+
+/// What to do about Google's "hasn't verified this app" screen, said BEFORE the
+/// button that leads to it, because nothing of ours can be on that screen.
+///
+/// Always visible and above the buttons, never in the disclosure: somebody who
+/// first meets that warning on Google's page presses its big blue button and
+/// is gone. It quotes "(unsafe)" because Google's link says it, and a reader
+/// told only to "continue" would stop there. It names Gmail because the
+/// Outlook button beside it leads to no such screen.
+///
+/// TEMPORARY: delete this, its one use, its style and its test once Google
+/// verifies the app.
+const GOOGLE_WARNING_NOTE: &str = r#"<div class="heads-up" id="google-warning">
+<p><strong>Using Gmail? You'll see a warning from Google.</strong> It says Google hasn't verified this app. We're waiting on Google's verification.</p>
+<p>To continue, click <strong>Advanced</strong>, then the <strong>Go to … (unsafe)</strong> link.</p>
+</div>
+"#;
 
 /// The attributes 1Password, LastPass, Bitwarden and Dashlane each honour to
 /// leave a field alone. `autocomplete="off"` alone is ignored by all of them.
@@ -1542,6 +1564,46 @@ mod tests {
         assert!(!html.contains("<details open"), "{html}");
         // A disclosure is markup, not script. This page still has none.
         assert!(!html.contains("<script"), "{html}");
+    }
+
+    /// Google's warning screen is explained where it can still help: in the
+    /// open, above the button that leads to it, on every render of the form.
+    #[tokio::test]
+    async fn the_form_explains_googles_warning_before_the_gmail_button() {
+        for (label, error, outlook) in [
+            (None, None, false),
+            (None, None, true),
+            (Some("ada"), Some("no"), true),
+        ] {
+            let html = body_of(signup_form_with(
+                "passband.email",
+                None,
+                label,
+                "",
+                error,
+                outlook,
+            ))
+            .await;
+            let (before, after) = html
+                .split_once(r#"<button type="submit" name="provider" value="google""#)
+                .expect("the Gmail button");
+            assert!(before.contains(r#"id="google-warning""#), "{html}");
+            assert!(
+                before.contains("<strong>Advanced</strong>, then the <strong>Go to … (unsafe)"),
+                "{html}"
+            );
+            assert!(!before.contains("<details"), "never folded: {html}");
+            // Read out with the Gmail button, and with no other.
+            let (gmail, _) = after.split_once('>').expect("the tag closes");
+            assert!(
+                gmail.contains(r#"aria-describedby="google-warning""#),
+                "{gmail}"
+            );
+            assert_eq!(
+                html.matches(r#"aria-describedby="google-warning""#).count(),
+                1
+            );
+        }
     }
 
     /// THE ORDINARY FORM ASKS FOR NO USERNAME: one is made from the mailbox

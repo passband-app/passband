@@ -1414,11 +1414,6 @@ fn decision_schema_body() -> Value {
                         "other",
                     ]),
                 ),
-                // Before `shape` and `wanted`, which weigh it.
-                (
-                    "ai_written",
-                    enumeration(&["likely", "unclear", "unlikely"]),
-                ),
                 (
                     "shape",
                     enumeration(&["mail_merge", "templated", "personal"]),
@@ -1534,7 +1529,7 @@ mod tests {
     /// together at 9,027: a new field should fit under it, a second copy of
     /// the shared definitions should not. Raised from 9,500 when `effort`
     /// (about 250 bytes, agent-triage-v26) took it to 9,629, and from 9,800
-    /// when `outreach` (about 730 bytes, agent-triage-v28) took it to 10,363.
+    /// when `outreach` (about 650 bytes, agent-triage-v28) took it to 10,280.
     #[test]
     fn step_schema_stays_compact_and_its_refs_resolve() {
         // The larger shape is the one the size bound is about.
@@ -2564,26 +2559,9 @@ mod tests {
         for field in ["claimed_role", "claimed_organization"] {
             assert_eq!(fields[field]["anyOf"][1], json!({"type": "null"}));
         }
-        // Every value offered decodes, and an answer without it is unclear.
-        let offered = fields["ai_written"]["enum"].as_array().unwrap();
-        assert_eq!(
-            *offered,
-            ["likely", "unclear", "unlikely"].map(|v| json!(v))
-        );
-        for value in offered {
-            serde_json::from_value::<AiWritten>(value.clone()).unwrap();
-        }
-        let mut without = serde_json::to_value(OutreachAssessment::default()).unwrap();
-        without.as_object_mut().unwrap().remove("ai_written");
-        let read: OutreachAssessment = serde_json::from_value(without).unwrap();
-        assert_eq!(read.ai_written, AiWritten::Unclear);
-        // A looked-up detail is not personal, and AI writing is one part of
-        // the judgement: never from how polished or fluent the English is.
+        // A looked-up detail is not personal: the ask has to depend on it.
         assert!(SYSTEM.contains("does not show the message was written for them"));
         assert!(SYSTEM.contains("would not make sense sent to anyone else"));
-        assert!(SYSTEM.contains("never decides either alone"));
-        assert!(SYSTEM.contains("English that reads as non-native or translated"));
-        assert!(SYSTEM.contains("never say or suggest in a summary"));
         // Every kind the schema offers decodes to an `OutreachKind`.
         for kind in fields["kind"]["enum"].as_array().unwrap() {
             serde_json::from_value::<OutreachKind>(kind.clone()).unwrap();
@@ -2654,37 +2632,6 @@ mod tests {
             ..Default::default()
         });
         decision
-    }
-
-    /// Whether a model wrote the mail is a guess, so the application never
-    /// acts on it: every value is placed, pushed and researched alike.
-    #[test]
-    fn ai_written_alone_moves_nothing() {
-        use OutreachWanted::*;
-        for wanted in [Likely, Unsure, Unlikely] {
-            for shape in [
-                OutreachShape::Personal,
-                OutreachShape::Templated,
-                OutreachShape::MailMerge,
-            ] {
-                let placed = |ai_written| {
-                    let mut decision = pitch(wanted);
-                    decision.destinations = vec![MessageDestination::Reading];
-                    let outreach = decision.outreach.as_mut().unwrap();
-                    outreach.shape = shape;
-                    outreach.ai_written = ai_written;
-                    OutreachAssessment::apply_gate(&mut decision, true, false, None);
-                    let outreach = decision.outreach.as_mut().unwrap();
-                    assert_eq!(outreach.ai_written, ai_written, "kept as given");
-                    let acts = (outreach.holds_push(), outreach.worth_research());
-                    outreach.ai_written = AiWritten::Unclear;
-                    (decision, acts)
-                };
-                let unclear = placed(AiWritten::Unclear);
-                assert_eq!(placed(AiWritten::Likely), unclear, "{wanted:?} {shape:?}");
-                assert_eq!(placed(AiWritten::Unlikely), unclear, "{wanted:?} {shape:?}");
-            }
-        }
     }
 
     /// The application's half of outreach. Off first contact nothing is

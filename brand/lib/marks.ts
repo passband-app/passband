@@ -94,8 +94,8 @@ export function markStamp(): string {
 // Sizes are set against the name's cap height (the P), not its point size, so
 // the envelope and the type are matched on what the eye actually compares.
 
-/** Horizontal: the envelope is this many cap heights tall. Its flat bottom
-    sits on the baseline (the name has no descenders). */
+/** Horizontal: the envelope is this many cap heights tall. The name's cap
+    height is centred on the envelope's middle (the name has no descenders). */
 export const H_RATIO = 1.45;
 /** Horizontal: space between the envelope and the P, in cap heights. */
 export const H_GAP = 0.5;
@@ -129,7 +129,8 @@ export function lockupHorizontal(v: Variant, s: Surface): string {
   const x0 = G.X0 - MARGIN;
   const wd = tx + w.inkR + MARGIN - x0;
   const h = G.BOX.h + 2 * MARGIN;
-  const body = `${e.body}<path fill="${f.paint}" transform="translate(${n(tx)} ${n(G.BOT)})" d="${w.d}"/>`;
+  const base = G.BOT - (G.BOX.h - C) / 2;
+  const body = `${e.body}<path fill="${f.paint}" transform="translate(${n(tx)} ${n(base)})" d="${w.d}"/>`;
   return svgDoc(wd, h, body, e.defs + f.def, `${n(x0)} ${n(G.TOP - MARGIN)} ${n(wd)} ${n(h)}`);
 }
 

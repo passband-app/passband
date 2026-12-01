@@ -29,6 +29,7 @@ struct SenderIdentityTests {
         aliasedBrandsAskForTheirRealLogo()
         onlyAnAnswerIsAVerdict()
         oldFailuresAreForgotten()
+        retriesAreSharedAndBounded()
 
         if failures > 0 {
             print("FAILED: \(failures) of \(checks) checks")
@@ -297,6 +298,27 @@ struct SenderIdentityTests {
         expect(
             relaunched.verdict("none.example", now: now.addingTimeInterval(8 * 86400)) == nil,
             "and is asked again after a week")
+    }
+
+    static func retriesAreSharedAndBounded() {
+        var pace = FaviconPace()
+        var now = Date()
+        expect(pace.delay("a.example", now: now) == 0, "a new domain is asked at once")
+        var waits: [TimeInterval] = []
+        for _ in 0..<8 {
+            pace.noAnswer("a.example", throttled: false, now: now)
+            let wait = pace.delay("a.example", now: now)
+            waits.append(wait.rounded())
+            now = now.addingTimeInterval(wait)
+        }
+        expect(waits == [15, 30, 60, 120, 240, 480, 600, 600], "it backs off to a ceiling: \(waits)")
+        expect(pace.delay("b.example", now: now) == 0, "one domain's wait is not another's")
+        pace.noAnswer("a.example", throttled: true, now: now)
+        expect(pace.delay("b.example", now: now).rounded() == 300, "a throttle holds every domain")
+        pace.answered("a.example")
+        expect(pace.delay("a.example", now: now).rounded() == 300, "an answer does not lift the throttle")
+        let later = now.addingTimeInterval(301)
+        expect(pace.delay("a.example", now: later) == 0, "an answered domain owes no wait of its own")
     }
 
     static func expect(_ ok: Bool, _ label: String) {

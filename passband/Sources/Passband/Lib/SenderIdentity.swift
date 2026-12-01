@@ -551,6 +551,35 @@ enum SenderID {
     }
 }
 
+// MARK: - favicon pacing
+
+/// When a domain whose icon request got no answer may be asked again. ONE
+/// CLOCK PER DOMAIN, not one per row: rows that each kept their own, and
+/// started over on every remount, would send a struggling service more the
+/// more it refused. A throttle (429) holds every domain.
+struct FaviconPace {
+    static let first: TimeInterval = 15
+    static let longest: TimeInterval = 600
+    static let throttleHold: TimeInterval = 300
+
+    private var waits: [String: (until: Date, wait: TimeInterval)] = [:]
+    private var heldUntil = Date.distantPast
+
+    /// Seconds until `domain` may be asked; 0 is now.
+    func delay(_ domain: String, now: Date = Date()) -> TimeInterval {
+        let until = max(waits[domain]?.until ?? .distantPast, heldUntil)
+        return max(0, until.timeIntervalSince(now))
+    }
+
+    mutating func noAnswer(_ domain: String, throttled: Bool, now: Date = Date()) {
+        let wait = waits[domain].map { min($0.wait * 2, Self.longest) } ?? Self.first
+        waits[domain] = (now.addingTimeInterval(wait), wait)
+        if throttled { heldUntil = now.addingTimeInterval(Self.throttleHold) }
+    }
+
+    mutating func answered(_ domain: String) { waits[domain] = nil }
+}
+
 // MARK: - favicon verdict cache
 
 /// Per-domain verdict, persisted in UserDefaults. "ok" = the image loaded;

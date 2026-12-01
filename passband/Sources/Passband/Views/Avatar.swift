@@ -22,8 +22,10 @@ struct Avatar: View {
     /// A caller that cannot make that case must not pass this.
     var domainOverride: String?
 
-    @State private var favicon: PlatformImage?
-    @State private var failed = false
+    /// The icon WITH THE DOMAIN IT IS FOR. A view reused for another sender
+    /// keeps its state, and one brand's logo beside another's name is worse
+    /// than no logo.
+    @State private var favicon: (domain: String, image: PlatformImage)?
 
     private var resolved: SenderID.Resolved { SenderCache.resolved(sender) }
     private var domain: String? { domainOverride ?? resolved.faviconDomain }
@@ -33,12 +35,14 @@ struct Avatar: View {
     /// it lives in loses `@State`, and would flash initials for the frame
     /// `.task` takes to hand the same cached image back.
     private var image: PlatformImage? {
-        favicon ?? domain.flatMap { FaviconLoader.shared.cached($0) }
+        guard let domain else { return nil }
+        if let favicon, favicon.domain == domain { return favicon.image }
+        return FaviconLoader.shared.cached(domain)
     }
 
     var body: some View {
         Group {
-            if let favicon = image, !failed {
+            if let favicon = image {
                 Image(platformImage: favicon)
                     .resizable()
                     .interpolation(.high)
@@ -55,7 +59,7 @@ struct Avatar: View {
             }
         }
         .help(sender)
-        .task(id: sender) { await loadFavicon() }
+        .task(id: domain) { await loadFavicon() }
     }
 
     private var initialsAvatar: some View {
@@ -72,25 +76,25 @@ struct Avatar: View {
 
     private func loadFavicon() async {
         guard !FixtureMode.isEnabled else { return }
-        guard let domain else { return }
-        guard let url = SenderID.faviconURL(domain) else { return }
-        // NO ANSWER IS ASKED AGAIN, backing off, for as long as the row is
-        // mounted: the board outlives every visit to it, so a row that gave up
-        // at launch would wear initials until the app quit.
-        var wait: Duration = .seconds(15)
+        guard let domain, let url = SenderID.faviconURL(domain) else { return }
+        // NO ANSWER IS ASKED AGAIN, for as long as the row is mounted: the
+        // board outlives every visit to it, so a row that gave up at launch
+        // would wear initials until the app quit. The loader owns the pace.
         while !Task.isCancelled {
             // A domain known to have no icon never re-fetches.
-            if FaviconCache.shared.verdict(domain) == .failed {
-                failed = true
+            if FaviconCache.shared.verdict(domain) == .failed { return }
+            let image = await FaviconLoader.shared.load(url: url, domain: domain)
+            // The fetch is shared and outlives this task, so it can land after
+            // the row has moved on to another sender.
+            guard !Task.isCancelled else { return }
+            if let image {
+                favicon = (domain, image)
                 return
             }
-            if let image = await FaviconLoader.shared.load(url: url, domain: domain) {
-                favicon = image
-                return
-            }
-            if FaviconCache.shared.verdict(domain) == .failed { continue }
-            do { try await Task.sleep(for: wait) } catch { return }
-            wait = min(wait * 2, .seconds(600))
+            repeat {
+                let wait = max(1, FaviconLoader.shared.retryDelay(domain))
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            } while !Platform.isAppOnScreen && FaviconLoader.shared.cached(domain) == nil
         }
     }
 }
@@ -112,6 +116,8 @@ final class FaviconLoader {
     /// verdict at all, so it stays re-fetchable.
     private let memo = AsyncMemo<String, PlatformImage?>(limit: cacheMax, keep: { $0 != nil })
 
+    private var pace = FaviconPace()
+
     private let session = Sessions.ephemeral(timeout: 8, cookies: .neverSent)
 
     private init() {}
@@ -122,18 +128,28 @@ final class FaviconLoader {
 
     /// Fetch once per domain per launch, joiners included. The verdict is
     /// recorded from INSIDE the fetch so it lands before any joiner resumes.
-    /// Nil with no `.failed` verdict means the service never answered.
+    /// Nil with no `.failed` verdict means the service never answered, or that
+    /// it is too soon to ask it again (`retryDelay`).
     func load(url: URL, domain: String) async -> PlatformImage? {
-        await memo.resolve(domain) { [session] in
-            let (image, verdict) = await Self.fetch(url, session)
-            if let verdict { FaviconCache.shared.record(domain, verdict) }
-            return image
+        if cached(domain) == nil, !memo.isPending(domain), retryDelay(domain) > 0 { return nil }
+        return await memo.resolve(domain) { [session] in
+            let (image, status) = await Self.fetch(url, session)
+            let verdict = status.flatMap { FaviconCache.answer(status: $0, usable: image != nil) }
+            if let verdict {
+                self.pace.answered(domain)
+                FaviconCache.shared.record(domain, verdict)
+            } else {
+                self.pace.noAnswer(domain, throttled: status == 429)
+            }
+            return verdict == .ok ? image : nil
         }
     }
 
-    private static func fetch(
-        _ url: URL, _ session: URLSession
-    ) async -> (PlatformImage?, FaviconCache.Verdict?) {
+    /// Seconds until this domain may be asked again; 0 is now.
+    func retryDelay(_ domain: String) -> TimeInterval { pace.delay(domain) }
+
+    /// The image if it is a usable one, and the HTTP status if there was one.
+    private static func fetch(_ url: URL, _ session: URLSession) async -> (PlatformImage?, Int?) {
         var req = URLRequest(url: url)
         req.setValue("", forHTTPHeaderField: "Referer")
         guard let (data, response) = try? await session.data(for: req),
@@ -143,7 +159,6 @@ final class FaviconLoader {
         let image = PlatformImage(data: data).flatMap {
             $0.size.width > 1 && $0.size.height > 1 ? $0 : nil
         }
-        let verdict = FaviconCache.answer(status: http.statusCode, usable: image != nil)
-        return (verdict == .ok ? image : nil, verdict)
+        return (image, http.statusCode)
     }
 }

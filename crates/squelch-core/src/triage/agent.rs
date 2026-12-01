@@ -315,9 +315,9 @@ async fn run_bounded(
         model = config.agent.model.as_deref().unwrap_or(connection.model);
         progress.usage.extend(response.usage());
         let step = match response {
-            LlmOutcome::Ok(value, _) => match serde_json::from_str::<WireStep>(&value) {
-                Ok(wire) => wire.result,
-                Err(_) => {
+            LlmOutcome::Ok(value, _) => match parse_step(&value) {
+                Some(step) => step,
+                None => {
                     history.push(json!({"validation_error": "invalid_step_shape"}));
                     continue;
                 }
@@ -1496,6 +1496,28 @@ struct WireStep {
     result: AgentStep,
 }
 
+/// One model answer as a step. The tool input is not strict on the Anthropic
+/// wire, and the model sometimes writes `result` as a STRING holding the
+/// step's JSON, usually with the closing brace of the object around it pulled
+/// inside (`"{...}}"`). Asking again tends to get the same answer until the
+/// turns run out, so that one shape is read: a single complete step, then
+/// nothing but whitespace and at most one stray `}`. Anything else is still
+/// refused, and what is read goes through the same validation as any step.
+fn parse_step(value: &str) -> Option<AgentStep> {
+    #[derive(Deserialize)]
+    struct Encoded {
+        result: String,
+    }
+    if let Ok(wire) = serde_json::from_str::<WireStep>(value) {
+        return Some(wire.result);
+    }
+    let text = serde_json::from_str::<Encoded>(value).ok()?.result;
+    let mut steps = serde_json::Deserializer::from_str(&text).into_iter::<AgentStep>();
+    let step = steps.next()?.ok()?;
+    let rest = text[steps.byte_offset()..].trim();
+    matches!(rest, "" | "}").then_some(step)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2557,6 +2579,44 @@ mod tests {
         assert!(SYSTEM.contains("a confirmation they sent included, corroborates nothing"));
         assert!(SYSTEM.contains("must tie this sender to the thread, not only the topic"));
         assert!(SYSTEM.contains("belongs in neither For your eyes nor Reading"));
+    }
+
+    /// A step written as a string is read, with or without the one stray
+    /// brace, and keeps its outreach assessment. Nothing looser is.
+    #[test]
+    fn a_step_encoded_as_a_string_is_read_and_nothing_looser() {
+        let decision = pitch(OutreachWanted::Unlikely);
+        let step = json!({"step": "finish", "decision": decision});
+        let text = step.to_string();
+        let read = |result: Value| parse_step(&json!({ "result": result }).to_string());
+        for result in [
+            step.clone(),
+            json!(text.clone()),
+            json!(format!("{text}}}")),
+            json!(format!(" {text} }}\n")),
+        ] {
+            match read(result.clone()) {
+                Some(AgentStep::Finish { decision: got }) => assert_eq!(*got, decision),
+                other => panic!("{result}: {other:?}"),
+            }
+        }
+        for result in [
+            json!(format!("{text}}}}}")),
+            json!(format!("{text}]")),
+            json!(format!("{text}{text}")),
+            json!(format!("{text} done")),
+            json!(format!("Here it is: {text}")),
+            json!(&text[..text.len() - 1]),
+            json!(json!(text.clone()).to_string()),
+            json!(r#"{"step":"finish"}}"#),
+            json!(r#"{"step":"send_mail"}}"#),
+            json!(""),
+            json!([step.clone()]),
+            Value::Null,
+        ] {
+            assert!(read(result.clone()).is_none(), "{result}");
+        }
+        assert!(parse_step(&text).is_none(), "a step needs its envelope");
     }
 
     fn pitch(wanted: OutreachWanted) -> MessageDecision {

@@ -143,7 +143,7 @@ enum AccountIndex {
     /// carries the legacy install's values across.
     ///
     /// Deliberately NOT in this list: `passband.pref.signature`,
-    /// `passband.name` and `passband.favicons` — those belong to the human or
+    /// `passband.name` and `passband.favicons.v2` — those belong to the human or
     /// to the render cache, not to a mailbox.
     static let scopedDefaultsKeys = [
         "passband.events.lastSeen",

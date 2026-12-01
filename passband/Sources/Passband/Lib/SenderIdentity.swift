@@ -2,10 +2,10 @@
 //
 // PRIVACY: human correspondents are NEVER resolved over the network (no
 // Gravatar, no favicon) — the human correspondent graph must not leave the
-// device. The only exception is ROBOT/BRAND senders, which name a service
-// rather than a person — in the local-part (no-reply@) or in the display name
-// standing in for the domain ("Airbnb <express@airbnb.com>") — and those fetch
-// the domain's favicon once.
+// device. The only exception is senders that name a SERVICE or COMPANY rather
+// than a person: in the local-part (no-reply@, order-update@) or in a display
+// name built from the domain ("Airbnb <express@airbnb.com>", "Airbnb Support").
+// Those fetch the domain's favicon once.
 
 import Foundation
 
@@ -360,6 +360,124 @@ enum SenderID {
         return name == nameTokens(base) || name == nameTokens(domain)
     }
 
+    // MARK: - icon-only service evidence
+
+    /// Transactional mailbox words. TWO OR MORE are needed, and nothing else
+    /// ("order-update", "shipment-tracking"). One is not enough: a freelancer
+    /// has a payments@ on their own domain. Two can still be a sole trader's
+    /// ("customer.service@"); see `theKnownRemainder` in the tests.
+    ///
+    /// Not `robotLocals`, whose hello/info/mail/contact people use, and not
+    /// `roleWords`, which holds people's names ("dev", "do", "press"). Those
+    /// lists answer other questions; this one sends a domain off the device.
+    private static let transactionalWords: Set<String> = [
+        "order", "orders", "update", "updates", "shipment", "shipments", "shipping", "tracking",
+        "delivery", "confirm", "confirmation", "confirmations", "receipt", "receipts",
+        "invoice", "invoices", "statement", "statements", "notification", "notifications",
+        "alert", "alerts", "notice", "notices", "reminder", "reminders", "payment", "payments",
+        "billing", "refund", "refunds", "return", "returns", "subscription", "subscriptions",
+        "renewal", "renewals", "verification", "account", "accounts", "security",
+        "newsletter", "customer", "service",
+    ]
+
+    /// Display-name words that say COMPANY. At least one is needed beside the
+    /// domain's label.
+    private static let companyWords: Set<String> = [
+        "inc", "llc", "ltd", "corp", "corporation", "insurance", "support", "customer",
+        "payments", "receipts", "rewards", "notifications", "alerts", "benefits", "airlines",
+        "financial", "mortgage",
+    ]
+
+    /// Words that say company only when the name spells the domain out in
+    /// full, which people rarely do.
+    private static let spelledCompanyWords: Set<String> = ["claims", "cobra"]
+
+    /// Words allowed beside a company word that prove nothing alone. Several
+    /// are people's names or a family's: "The Smiths", "Team Anderson",
+    /// "Steven Bank", "Graham Billing", a family's newsletter, and "Thế",
+    /// which folds to "the".
+    private static let fillerWords: Set<String> = [
+        "the", "team", "company", "service", "services", "care", "account", "accounts",
+        "security", "safety", "product", "orders", "updates", "news", "store", "shop",
+        "online", "bank", "cobra", "claims", "health", "billing", "newsletter",
+    ]
+
+    /// Webmail brands, vetoed under any suffix `faviconDomain` reads
+    /// correctly (yahoo.co.uk, hotmail.fr), and
+    /// the access providers whose domains are subscriber mailboxes. Separate
+    /// from `consumerHosts` because that list also decides labels. Not every
+    /// provider in the world is here.
+    private static let webmailLabels: Set<String> = [
+        "gmail", "googlemail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "aol",
+        "icloud", "proton", "protonmail", "gmx", "fastmail", "yandex", "tutanota", "tuta",
+        "rocketmail", "rediffmail", "laposte",
+    ]
+    private static let accessHosts: Set<String> = [
+        "comcast.net", "verizon.net", "att.net", "sbcglobal.net", "bellsouth.net", "cox.net",
+        "charter.net", "earthlink.net", "optonline.net", "frontier.com", "btinternet.com",
+        "talktalk.net", "virginmedia.com", "ntlworld.com", "sky.com", "orange.fr", "wanadoo.fr",
+        "free.fr", "sfr.fr", "libero.it", "shaw.ca", "rogers.com", "bigpond.com", "optusnet.com.au",
+    ]
+
+    /// Two or more transactional words and nothing else. Digits are not
+    /// stripped: "mail2" is a mailbox a person made.
+    private static func isTransactionalMailbox(_ addr: String) -> Bool {
+        let words = localPart(addr).lowercased()
+            .split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" })
+            .map(String.init)
+        return words.count >= 2 && words.allSatisfy(transactionalWords.contains)
+    }
+
+    /// The display name is the sender's own domain plus business words and
+    /// NOTHING ELSE, and at least one of those words says company. Either:
+    ///
+    ///  1. the domain's one-word label ("Airbnb Support", "Airbnb, Inc."), or
+    ///  2. the domain spelled out, suffix and all ("Claims airbnb.com"), where
+    ///     `spelledCompanyWords` count too.
+    ///
+    /// The label can still be somebody's name ("Anderson Insurance"). That gap
+    /// is pinned in `theKnownRemainder` in the tests.
+    ///
+    /// "Sarah from Airbnb" and "Sarah airbnb.com" leave a word over, so they
+    /// are people. A hyphenated label never counts in (1): jane-doe.com is as
+    /// often a person as a brand.
+    private static func isOrganizationName(_ name: String, domain: String) -> Bool {
+        let isBusiness = { (word: String) in
+            companyWords.contains(word) || fillerWords.contains(word)
+        }
+        let edges = CharacterSet(charactersIn: "()[]<>,\"'")
+        let spelled = name.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: edges) }
+        if let at = spelled.firstIndex(where: { $0.lowercased() == domain }) {
+            var rest = spelled
+            rest.remove(at: at)
+            let words = rest.flatMap(nameTokens)
+            return words.allSatisfy(isBusiness)
+                && words.contains {
+                    companyWords.contains($0) || spelledCompanyWords.contains($0)
+                }
+        }
+
+        let label = nameTokens(domain.split(separator: ".").first.map(String.init) ?? "")
+        var rest = nameTokens(name)
+        guard label.count == 1, let at = rest.firstIndex(of: label[0]) else { return false }
+        rest.remove(at: at)
+        return rest.allSatisfy(isBusiness) && rest.contains(where: companyWords.contains)
+    }
+
+    /// A service by evidence that is good enough for an ICON but not for a
+    /// LABEL. Kept out of `isRobot` and `isBrand` because those also name
+    /// senders. Never true at a LISTED mailbox provider, whose domain is the
+    /// provider's and not the sender's.
+    private static func isServiceForIcon(_ sender: String) -> Bool {
+        let p = parse(sender)
+        guard let domain = faviconDomain(sender), let label = baseLabel(sender),
+            !consumerHosts.contains(domain), !accessHosts.contains(domain),
+            !webmailLabels.contains(label)
+        else { return false }
+        return isTransactionalMailbox(p.addr) || isOrganizationName(p.name, domain: domain)
+    }
+
     /// The name to SHOW for a sender, in a row:
     ///  1. A display name that differs from the raw address wins.
     ///  2. A service sender's label (`serviceLabel`): "eBay", "Stripe".
@@ -538,7 +656,16 @@ enum SenderID {
     /// The favicon domain to use for a sender, or nil when it must stay local
     /// (a human correspondent — never resolved over the network).
     static func eligibleFaviconDomain(_ sender: String) -> String? {
-        (isRobot(sender) || isBrand(sender)) ? faviconDomain(sender) : nil
+        (isRobot(sender) || isBrand(sender) || isServiceForIcon(sender))
+            ? faviconDomain(sender) : nil
+    }
+
+    /// Whether an icon-service status says something about the DOMAIN: here is
+    /// its icon, or it has none. Anything else (a rate limit, a block, a server
+    /// error) is about the service or the network, and must not be remembered
+    /// as "this domain has no icon".
+    static func isIconVerdict(status: Int) -> Bool {
+        status == 200 || status == 404 || status == 410
     }
 
     /// Turn a sender into a "*@domain" rule pattern.
@@ -554,15 +681,17 @@ enum SenderID {
 // MARK: - favicon verdict cache
 
 /// Per-domain verdict, persisted in UserDefaults. "ok" = the image loaded;
-/// "failed" = error / blank / tiny.
+/// "failed" = the service answered and had no usable icon (missing, blank or
+/// tiny). No answer at all is never recorded; `FaviconLoader` retries it soon.
 ///
-/// A FAILURE IS NOT PERMANENT: one fetch cannot tell "this domain has no icon"
-/// from an offline moment or a rate-limit, so failures carry their timestamp
-/// and are retried after `failedRetry`.
+/// A FAILURE IS NOT PERMANENT: a domain can gain an icon, so failures carry
+/// their timestamp and are retried after `failedRetry`.
 @MainActor
 final class FaviconCache {
     static let shared = FaviconCache()
-    private static let key = "passband.favicons"
+    /// v2: the first table also recorded timeouts as failures, so its failures
+    /// cannot be trusted. Starting over costs one fetch per domain.
+    private static let key = "passband.favicons.v2"
     /// How long a failure is trusted before the domain is worth another attempt.
     private static let failedRetry: TimeInterval = 7 * 24 * 60 * 60
 
@@ -576,6 +705,7 @@ final class FaviconCache {
     private var mem: [String: Entry] = [:]
 
     private init() {
+        UserDefaults.standard.removeObject(forKey: "passband.favicons")
         guard let raw = UserDefaults.standard.dictionary(forKey: Self.key) else { return }
         for (domain, value) in raw {
             if let s = value as? String, s == Verdict.ok.rawValue {

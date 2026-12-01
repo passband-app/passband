@@ -205,27 +205,33 @@ comments, wire-level enum values, and API paths are exempt.
   band. Escalating visual weight still ramps for multi-day/week items; fresh open
   rows read calm and show the plain relative time. New rows never carry it;
   Standing rows keep their deadline chip.
-- **Sender avatars are local initials for humans; favicons for robots only
-  (privacy).** By default sender avatars are derived locally — initials from the
-  display name (fallback: address local-part) over a deterministic, theme-aware
-  color palette hashed from the address. **Human correspondents NEVER trigger a
-  network fetch** (no Gravatar, no favicon): resolving a human's avatar remotely
-  would leak the human correspondent graph off-device, and that must never
-  happen. The **only** exception is **robot senders** — automated mailboxes whose
-  local-part matches known service shapes (`no-reply`, `notifications`, `alerts`,
-  `billing`, `receipts`, `support`, `security`, `newsletter`, … see `ROBOT_LOCAL`
-  in `lib/avatar.ts`, matched on the segment before any `+tag`). For those we show
-  the sending domain's favicon from DuckDuckGo's icon service
-  (`https://icons.duckduckgo.com/ip3/<base-domain>.ico`). The base domain is
-  derived by peeling one leading mail-ish subdomain label
-  (`mail.`/`email.`/`notifications.`/… , two-label minimum). This is a **one
-  cached hit per domain**, not a per-message beacon: verdicts (`ok`/`failed`) are
-  cached per-domain in memory + `localStorage` (`squelch.favicons`), so each
-  domain resolves at most once and an `img` error / blank response falls back to
-  the initials avatar forever. A robot mailbox names a service, not a person, so
-  this leaks nothing about who a human talks to. Favicons are round-cropped with a
-  subtle border so light logos read on the light theme. (CSP: `img-src` allows
-  `https://icons.duckduckgo.com`.)
+- **Sender avatars are local initials for humans; favicons for services and
+  companies (privacy).** By default avatars are derived locally: initials from
+  the display name (fallback: the address local-part) over a deterministic,
+  theme-aware color hashed from the address. **A human correspondent's domain
+  must never be looked up** (no Gravatar, no favicon), because that would leak
+  who the user writes to. The code decides from the sender's name and address
+  alone, in `eligibleFaviconDomain` (`SenderIdentity.swift`). A sender gets its
+  domain's icon when:
+  - the mailbox is a known automated one (`no-reply`, `billing`, `support`), or
+    is two or more transactional words and nothing else (`order-update`);
+  - the mailbox or the display name is the domain's own name; or
+  - the display name is the domain plus business words and nothing else, at least
+    one of which says company ("Acme Support").
+
+  The last rule and the two-word mailbox rule skip listed mailbox providers.
+  This is a heuristic and a person can still match: a name that is their own
+  domain, alone or beside a company word, or a business-style mailbox on their
+  own domain. `theKnownRemainder` in `SenderIdentityTests.swift` pins known
+  examples. On the Rules page, a whole-domain rule also shows that domain's
+  icon.
+
+  Icons come from DuckDuckGo
+  (`https://icons.duckduckgo.com/ip3/<registrable-domain>.ico`), which gets the
+  domain and never the address. The app keeps a loaded icon in
+  memory; the iOS notification extension keeps it on disk. A "no icon"
+  answer is saved for a week (a day in the iOS notification extension). No
+  answer at all is never saved; the app can ask again after a minute.
 - **Icons, not emojis.** User-facing glyphs use `lucide-react` icons, never emoji
   or dingbat characters (emoji render inconsistently across platforms/themes and
   ignore our color tokens). Import icons individually for tree-shaking; size them

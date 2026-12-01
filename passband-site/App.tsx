@@ -1942,11 +1942,11 @@ const RUN: Inbound[] = [
 
 const STEPS: Array<{ title: string; line: ReactNode }> = [
   { title: "New mail comes in",
-    line: "Passband reads it the way you would. Jamie needs a venue picked by Friday, so the email goes to the top of your day." },
+    line: "Passband reads it the way you would. Jamie needs a venue picked by Friday, so the email goes in front of you." },
   { title: "The rest sorts itself",
     line: "A shipping update, a newsletter, a points summary and a receipt come in behind it. Each one goes to its own place instead of landing in front of you." },
   { title: "What's left is yours",
-    line: "Six emails came in and one needed you. That one is at the top, and the rest are where you'd look for them later." },
+    line: "Six emails came in and one needed you. That one is in For your eyes, and the rest are where you'd look for them later." },
 ];
 
 // The closing tally, as a picture: one dot per email this morning, filling

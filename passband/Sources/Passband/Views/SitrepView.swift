@@ -1249,12 +1249,17 @@ extension Array {
 /// A wrapping HStack, for chip rows. SwiftUI has no built-in flow layout.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    /// Take the width of the widest row rather than all that is offered, for
+    /// a flow something else has to align: one that fills its container has
+    /// no room left to be moved in.
+    var hugs = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
             if x + size.width > maxWidth, x > 0 {
@@ -1262,21 +1267,26 @@ struct FlowLayout: Layout {
                 y += rowHeight + spacing
                 rowHeight = 0
             }
+            widest = max(widest, x + size.width)
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+        if hugs { return CGSize(width: min(widest, maxWidth), height: y + rowHeight) }
         return CGSize(width: maxWidth == .infinity ? x : maxWidth, height: y + rowHeight)
     }
 
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
+        // A hugged row is exactly as wide as its bounds, so rounding must not
+        // be what wraps its last item.
+        let maxX = bounds.maxX + (hugs ? 0.5 : 0)
         var x = bounds.minX
         var y = bounds.minY
         var rowHeight: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
+            if x + size.width > maxX, x > bounds.minX {
                 x = bounds.minX
                 y += rowHeight + spacing
                 rowHeight = 0

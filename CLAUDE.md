@@ -97,6 +97,27 @@ hours), so the current answer is usually one command away:
 
 Plain commit messages. No `Co-Authored-By` trailers.
 
+## Demos and screenshots: every sender has an icon
+
+This covers every demo and screenshot of the product: the site, emails, READMEs,
+app store listings, social cards and fixtures made to be shown. A sender with no
+icon makes the app look unfinished.
+
+- **Companies get a small logo.** Only invented companies, and never a real
+  company's logo or a close copy of one.
+- **People are a mix.** Some have real-looking photos and some have initials,
+  as in a real inbox. Never all initials.
+- **Photos need permission.** Use a generated face or a photo licensed for this
+  use. Never use a photo from a real mailbox or address book. The site's
+  "Sam" photo is the demo user, not a sender.
+- **Fill in the rest too:** pictures on Reading cards, carrier icons on
+  shipments, the demo user's photo, and a headline about that inbox.
+- **Only show what the app does.** Fixture mode turns off sender icons, Reading
+  pictures and contact photos, so stage them with invented data. Do not stage a
+  feature the app does not have.
+
+Look at the finished image at the size people will see it before you ship it.
+
 ## The repo is public: what never goes in it
 
 Everything committed here is public, including history. Before writing a

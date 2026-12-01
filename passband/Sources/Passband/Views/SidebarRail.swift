@@ -49,7 +49,10 @@ struct SidebarRail: View {
     private static let travel: Animation = .smooth(duration: 0.32)
     /// Tint the pane carries at rest, and the extra it picks up mid-travel.
     private static let restTint: Double = 0.26
-    private static let travelTint: Double = 0.16
+    private var travelTint: Double { colorScheme == .dark ? 0.26 : 0.16 }
+    /// The flat tint under that, at rest. Only at night: on smoked steel the
+    /// glass alone is a tile nobody can find.
+    private var restFill: Double { colorScheme == .dark ? 0.14 : 0 }
 
     var body: some View {
         railStack
@@ -94,7 +97,7 @@ struct SidebarRail: View {
                 // jump. A colour's opacity interpolates.
                 .overlay {
                     RoundedRectangle(cornerRadius: Self.selectorRadius, style: .continuous)
-                        .fill(Palette.accent.opacity(traveling ? Self.travelTint : 0))
+                        .fill(Palette.accent.opacity(traveling ? travelTint : restFill))
                 }
                 // NOT `.interactive()`: that material takes the hits it tracks,
                 // and this pane sits over whichever button is active, so an
@@ -309,7 +312,7 @@ struct SidebarRail: View {
     /// The one rounded corner the rail owns: the top-trailing shoulder, where
     /// the material tucks under the top bar. The other three corners meet
     /// window edges and stay square.
-    private static let shoulderRadius: CGFloat = 12
+    fileprivate static let shoulderRadius: CGFloat = 12
 
     private var railMaterial: some View {
             // The most translucent surface in the window, but not arbitrarily
@@ -327,21 +330,61 @@ struct SidebarRail: View {
             // the other three.
             let fullscreen = WindowState.shared.isFullscreen
             let radius = fullscreen ? 0 : Self.shoulderRadius
-            let shape = UnevenRoundedRectangle(
-                topLeadingRadius: 0, bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0, topTrailingRadius: radius,
-                style: .continuous)
-            return shape
-                .fill(.thinMaterial)
-                .overlay(shape.fill(Palette.glassTint.opacity(0.5)))
-                // The hairline follows the silhouette — trailing edge, shoulder,
-                // top — where a straight trailing rule would cut the curve.
-                .overlay(
-                    RailEdge(radius: radius)
-                        .stroke(Palette.hairline, lineWidth: 0.5)
-                )
+            return SidebarSurface(radius: radius)
                 .padding(.top, fullscreen ? 0 : TopBar.height)
                 .ignoresSafeArea(edges: [.top, .bottom])
+    }
+}
+
+/// The material both of the window's sidebars are made of: the rail on the
+/// leading edge and the sitrep's records on the trailing one. Drawn for the
+/// leading edge; the trailing sidebar flips it.
+struct SidebarSurface: View {
+    var radius: CGFloat = 12
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0, bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0, topTrailingRadius: radius,
+            style: .continuous)
+        shape
+            .sidebarFill()
+            // The hairline follows the silhouette — trailing edge, shoulder,
+            // top — where a straight trailing rule would cut the curve.
+            .overlay(
+                RailEdge(radius: radius)
+                    .stroke(Palette.hairline, lineWidth: 0.5)
+            )
+    }
+}
+
+/// The sitrep's head, carried over the rail: the strip the traffic lights
+/// live in and the notch outside the rail's shoulder, so the top bar is one
+/// colour to the window's edge. Everything EXCEPT the rail's silhouette, so the
+/// rail's own material is unchanged.
+struct RailHead: View {
+    var body: some View {
+        HeadGround(shape: RailSurround(radius: SidebarRail.shoulderRadius), eoFill: true)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct RailSurround: Shape {
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        // Deep enough to clear the whole of a continuous corner.
+        let shoulder = radius * 2
+        var p = Path(
+            CGRect(
+                x: rect.minX, y: rect.minY, width: rect.width, height: TopBar.height + shoulder))
+        p.addPath(
+            UnevenRoundedRectangle(topTrailingRadius: radius, style: .continuous).path(
+                in: CGRect(
+                    x: rect.minX, y: rect.minY + TopBar.height, width: rect.width,
+                    height: shoulder)))
+        return p
     }
 }
 

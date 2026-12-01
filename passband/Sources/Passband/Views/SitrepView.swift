@@ -100,20 +100,20 @@ struct SitrepView: View {
     /// calendar card's own thirty seconds.
     @State private var clock = Date()
 
-    /// Below this page width the records rail stops being a pinned column and
-    /// stacks under the left content, the whole page scrolling as one — a
-    /// squeezed side-by-side starves the left column first, and that column is
-    /// the work surface. At the window's minimum the page measures ~920, so
-    /// the smallest windows always stack.
+    /// Below this page width the records sidebar gives its column up and its
+    /// sections stack under the mail, the whole page scrolling as one — a
+    /// squeezed side-by-side starves the list first, and the list is the work
+    /// surface. At the window's minimum the page measures ~920, so in compact
+    /// only a pane opened beside the page (the composer) sends it under; in
+    /// comfortable the narrowest windows do too.
     ///
-    /// Stated as the narrowest work column worth pinning a rail beside (654,
-    /// a measure, since it is one-liners that have to fit) plus the rail, so
-    /// the comfortable rail's extra width moves the breakpoint with it.
-    private static var railBreakpoint: CGFloat { Typo.measure(654) + railWidth }
+    /// Stated as the narrowest mail list worth a sidebar beside it (560, a
+    /// measure, since it is one-liners that have to fit) plus the sidebar.
+    private static var railBreakpoint: CGFloat { Typo.measure(560) + railWidth }
 
-    /// The records rail. On the spacing curve rather than the type's: a rail
-    /// row is a name beside two chips and an amount, and it is the chips'
-    /// padding that grows. Held at 306, comfortable left the name no room at
+    /// The records sidebar. On the spacing curve rather than the type's: a
+    /// record is a name beside two chips and an amount, and it is the chips'
+    /// padding that grows. Held still, comfortable left the name no room at
     /// all ("Hertz P…", then a bare "…").
     private static var railWidth: CGFloat { Space.scaled(306) }
 
@@ -138,122 +138,58 @@ struct SitrepView: View {
         let visible = cursor.expanded ? ranked : Array(ranked.prefix(eyesVisible))
         let overflow = ranked.count - eyesVisible
         let threadIds = ranked.map(\.thread_id)
+        let records = records
 
         return VStack(spacing: 0) {
-            masthead
-                // The shortcut hints hang below the bar, over the hero.
-                .zIndex(1)
-            // ABOVE THE HERO, because it outranks it. The hero's question is
-            // "what needs you today", and its answer is worthless while the
-            // mailbox behind it has been frozen since Tuesday. This is the
-            // landing page, so it is where somebody wondering why nothing has
-            // arrived actually looks.
-            if store.gmailDisconnected {
-                GmailDisconnectedBanner()
-                    .padding(.horizontal, Space.page)
-                    .padding(.top, Space.s14)
-                    // Room under it too, so the hero reads as its own block
-                    // rather than the banner's caption.
-                    .padding(.bottom, Space.s16)
-            } else if case let status = store.syncStatus, status.showsBanner {
-                // Throttled, erroring, catching up, or triage held: the same
-                // slot, because it answers the same question.
-                SyncStatusBanner(status: status)
-                    .padding(.horizontal, Space.page)
-                    .padding(.top, Space.s14)
-                    // Room under it too, so the hero reads as its own block
-                    // rather than the banner's caption.
-                    .padding(.bottom, Space.s16)
+            // ACROSS BOTH COLUMNS, so the list and the sidebar start together
+            // on the rule under it.
+            VStack(spacing: 0) {
+                masthead
+                    // The shortcut hints hang below the bar, over the hero.
+                    .zIndex(1)
+                pageHead
+                // The edge mail scrolls under and the sidebar hangs from. Not
+                // over the quiet scene, unless there is a sidebar to hang.
+                Hairline().opacity(quiet && (!wide || records.isEmpty) ? 0 : 1)
             }
-            // THE HERO STAYS PUT. It sits above BOTH columns, so it cannot scroll
-            // with one of them and hold still for the other; and "one item needs
-            // you today" is the page's standing answer, which is worth keeping on
-            // screen rather than scrolling away first.
-            // The 18px here is a hard standoff: scrollShadowRoom's top fade
-            // reaches zero at the viewport top, so this padding is the band
-            // where scrolling content NEVER renders — without it the fade tail
-            // touches the headline. The fade zone itself is the matching top
-            // padding inside each scroll view's content.
-            DashHero(
-                standing: store.sitrep.standing,
-                headline: store.fyeHeadline,
-                regenerating: store.fyeHeadlineRegenerating,
-                regenerate: { Task { await store.regenerateFyeHeadline() } },
-                // Asked only over an empty board, the one place the hero says
-                // it: the line is read off the stats (the sync clock moves
-                // every poll), and asking for it always made the whole board
-                // a reader of them.
-                empty: store.sitrep.standing.isEmpty ? emptyHero : nil)
-                .task(id: HeadlineAsk(key: store.headlineKey, onScreen: pageActive)) {
-                    guard pageActive else { return }
-                    await store.refreshFyeHeadline()
-                }
-                .padding(.horizontal, Space.page)
-                .padding(.bottom, Space.scaled(18))
-
-            if pageWidth < Self.railBreakpoint {
-                // NARROW: one scroll, records under the work surface. The rail
-                // zones are reference material, so they yield the fold to the
-                // items that need acting on — but the status strip stays the
-                // page's last line either way.
+            .background {
+                // The shell carries it on over the rail (`RailHead`).
+                ground(HeadGround(shape: Rectangle())).ignoresSafeArea(edges: .top)
+            }
+            HStack(spacing: 0) {
                 ScrollView(.vertical) {
-                    VStack(spacing: Space.s16) {
+                    VStack(spacing: Space.s24) {
                         leftZones(visible: visible, overflow: overflow)
-                        if !recordsEmpty {
-                            railCards
-                        }
+                        // NARROW: records under the mail, one scroll. They
+                        // are reference material, so they yield the fold
+                        // to the items that need acting on.
+                        if !wide, !records.isEmpty { stackedRecords(records) }
                     }
                     .padding(.top, Space.s14)
                     .padding(.bottom, Space.scaled(28))
                 }
-                .scrollIndicators(.hidden)
-                .scrollShadowRoom(topFade: Space.s14)
-                .padding(.horizontal, Space.page)
-            } else {
-                HStack(alignment: .top, spacing: Space.s16) {
-                    // THE ONLY THING THAT SCROLLS WITH THE PAGE.
-                    ScrollView(.vertical) {
-                        VStack(spacing: Space.s16) {
-                            leftZones(visible: visible, overflow: overflow)
-                        }
-                        .padding(.top, Space.s14)
-                        .padding(.bottom, Space.scaled(28))
-                    }
-                    // No bar on either column. Two of them side by side read as a
-                    // split pane rather than one page, and the left one rides the
-                    // column boundary instead of the window edge.
-                    .scrollIndicators(.hidden)
-                    .scrollShadowRoom(topFade: Space.s14)
-                    .frame(maxWidth: .infinity, alignment: .top)
+                .scrollIndicators(wide ? .hidden : .automatic)
+                .environment(\.zoneSurface, .page)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .background { ground(Palette.pageGround).ignoresSafeArea(edges: .bottom) }
 
-                    // THE RECORDS RAIL IS PINNED. These are reference columns you
-                    // read WHILE working the left side, so they must not leave with
-                    // it. Its own scroll view rather than a plain stack so a rail
-                    // taller than the window is still reachable —
-                    // `.basedOnSize` is what keeps it completely inert until then,
-                    // instead of rubber-banding against nothing.
-                    if !recordsEmpty {
-                    ScrollView(.vertical) {
-                        VStack(spacing: Space.s16) {
-                            railZones
-                        }
-                        .padding(.top, Space.s14)
-                        .padding(.bottom, Space.scaled(28))
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollIndicators(.hidden)
-                    .scrollShadowRoom(topFade: Space.s14)
-                    .frame(width: Self.railWidth)
-                    }
-                }
-                .padding(.horizontal, Space.page)
+                // THE RECORDS SIDEBAR IS PINNED: reference you read WHILE
+                // working the mail, so it must not leave with it.
+                if wide, !records.isEmpty { recordsSidebar(records) }
             }
+            .frame(maxHeight: .infinity)
         }
         // The window shell draws the scene (it runs under the rail and the
         // traffic lights), so the sitrep only says whether it should.
         .onChange(of: quiet, initial: true) { _, q in
             if pageActive { QuietBoard.shared.isQuiet = q }
         }
+        #if os(macOS)
+            // THE SEEN-SIGNAL for billing's window, here and not on its
+            // section, which is mounted only while it has rows.
+            .onPageShown { SitrepWindow.shared.surfaceAppeared() }
+            .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        #endif
         .onPageShown { QuietBoard.shared.isQuiet = quiet }
         .onPageHidden { QuietBoard.shared.isQuiet = false }
         #if os(macOS)
@@ -270,7 +206,7 @@ struct SitrepView: View {
                 }
             }
         #endif
-        .animation(.easeInOut(duration: 0.3), value: recordsEmpty)
+        .animation(.easeInOut(duration: 0.3), value: records)
         .task {
             await clockTicks(every: 30, while: { Platform.isAppOnScreen }) {
                 // Not on a fresh mount, which has just drawn with now.
@@ -335,6 +271,56 @@ struct SitrepView: View {
         }
     }
 
+    /// A part of the page's ground, faded out for the quiet scene at the
+    /// scene's own pace.
+    private func ground(_ fill: some View) -> some View {
+        fill
+            .opacity(quiet ? 0 : 1)
+            .animation(.easeInOut(duration: 0.9), value: quiet)
+    }
+
+    /// Room for the sidebar beside the mail (see `railBreakpoint`).
+    private var wide: Bool { pageWidth >= Self.railBreakpoint }
+
+    /// Everything that holds still above the list: what is wrong, if anything
+    /// is, then the headline. "One item needs you today" is the page's
+    /// standing answer, worth keeping on screen rather than scrolling away.
+    @ViewBuilder private var pageHead: some View {
+        // ABOVE THE HERO, because it outranks it. The hero's question is
+        // "what needs you today", and its answer is worthless while the
+        // mailbox behind it has been frozen since Tuesday. This is the
+        // landing page, so it is where somebody wondering why nothing has
+        // arrived actually looks.
+        if store.gmailDisconnected {
+            GmailDisconnectedBanner()
+                .padding(.horizontal, Space.page)
+                .padding(.vertical, Space.s14)
+        } else if case let status = store.syncStatus, status.showsBanner {
+            // Throttled, erroring, catching up, or triage held: the same
+            // slot, because it answers the same question.
+            SyncStatusBanner(status: status)
+                .padding(.horizontal, Space.page)
+                .padding(.vertical, Space.s14)
+        }
+        DashHero(
+            standing: store.sitrep.standing,
+            headline: store.fyeHeadline,
+            regenerating: store.fyeHeadlineRegenerating,
+            regenerate: { Task { await store.regenerateFyeHeadline() } },
+            // Asked only over an empty board, the one place the hero says
+            // it: the line is read off the stats (the sync clock moves
+            // every poll), and asking for it always made the whole board
+            // a reader of them.
+            empty: store.sitrep.standing.isEmpty ? emptyHero : nil)
+            .task(id: HeadlineAsk(key: store.headlineKey, onScreen: pageActive)) {
+                guard pageActive else { return }
+                await store.refreshFyeHeadline()
+            }
+            .padding(.horizontal, Space.page)
+            .padding(.top, Space.s6)
+            .padding(.bottom, Space.s14)
+    }
+
     /// What the hero says over an empty board that is empty for a reason other
     /// than the reader having handled everything. Nil when the board is clear.
     private var emptyHero: (title: String, note: String)? {
@@ -361,14 +347,31 @@ struct SitrepView: View {
         isClear && store.zones.readingLoaded && readingSenders.isEmpty
     }
 
-    /// Every records card would only say it has nothing. Four cards of "No
-    /// receipts today." is a dashboard of absences, so the rail steps aside.
-    private var recordsEmpty: Bool {
+    /// A records section, in the order the sidebar shows them.
+    private enum RecordSection: CaseIterable {
+        case calendar, shipments, banking, receipts
+    }
+
+    /// The records sections WITH SOMETHING IN THEM; the rest are not drawn. A
+    /// "No receipts today." is an absence to read past. Each asks its zone's
+    /// own rule, so a section goes when its last row does, and all four empty
+    /// means no sidebar. The clock is read because rows also age out.
+    private var records: [RecordSection] {
         _ = clock
-        return CalendarZone.rows(store, now: Date()).isEmpty
-            && ShipmentsZone.rows(store).isEmpty
-            && BankingZone.rows(store).isEmpty
-            && ReceiptsZone.rows(store).isEmpty
+        return RecordSection.allCases.filter { section in
+            switch section {
+            case .calendar: !CalendarZone.rows(store, now: Date()).isEmpty
+            case .shipments: !ShipmentsZone.rows(store).isEmpty
+            case .banking: !BankingZone.rows(store).isEmpty
+            case .receipts: !ReceiptsZone.rows(store).isEmpty
+            }
+        }
+    }
+
+    private struct StackColumn: Identifiable {
+        /// Which column it is, whatever is in it now.
+        let id: Int
+        let sections: [RecordSection]
     }
 
     // MARK: - columns
@@ -381,6 +384,7 @@ struct SitrepView: View {
             forYourEyes(visible: visible, overflow: overflow)
         } else if isClear {
             ClearNote()
+                .padding(.horizontal, Space.page)
                 .transition(.opacity)
         }
         // Empty reading still stands beside a live For-your-eyes (a zone that
@@ -392,32 +396,80 @@ struct SitrepView: View {
         }
     }
 
-    /// The records zones as the pinned rail shows them: full-width rows.
     @ViewBuilder
-    private var railZones: some View {
-        CalendarZone()
-        ShipmentsZone(cursor: cursor)
-        BankingZone()
-        ReceiptsZone()
+    private func zone(_ section: RecordSection) -> some View {
+        switch section {
+        case .calendar: CalendarZone()
+        case .shipments: ShipmentsZone(cursor: cursor)
+        case .banking: BankingZone()
+        case .receipts: ReceiptsZone()
+        }
     }
 
-    /// The records as HALF-WIDTH cards for the stacked layout. Two top-aligned
-    /// columns rather than a LazyVGrid: a grid row takes its tallest cell's
-    /// height, and these cards are never the same height, so a grid opens
-    /// gaps that independent columns simply pack.
-    private var railCards: some View {
-        HStack(alignment: .top, spacing: Space.s16) {
-            VStack(spacing: Space.s16) {
-                CalendarZone()
-                BankingZone()
+    /// The records as the trailing sidebar: one panel, a section per zone,
+    /// ruled off from each other. Its own scroll view, so sections taller than
+    /// the window are still reachable; `.basedOnSize` keeps it inert until
+    /// then.
+    private func recordsSidebar(_ records: [RecordSection]) -> some View {
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                ForEach(records, id: \.self) { section in
+                    VStack(spacing: 0) {
+                        // Between sections only, whichever of them are here.
+                        if section != records.first {
+                            Hairline().padding(.horizontal, Space.s16)
+                        }
+                        zone(section)
+                    }
+                    .transition(.opacity)
+                }
             }
-            .frame(maxWidth: .infinity)
-            VStack(spacing: Space.s16) {
-                ShipmentsZone(cursor: cursor)
-                ReceiptsZone()
-            }
-            .frame(maxWidth: .infinity)
+            // With the section's own inset, its first title sits on For your
+            // eyes' line.
+            .padding(.top, Space.s2)
+            .padding(.bottom, Space.scaled(28))
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .environment(\.zoneSurface, .sidebar)
+        .frame(width: Self.railWidth)
+        #if os(macOS)
+            .background {
+                // The rail's surface, flipped, and square at the top: it hangs
+                // from the rule under the headline, which is its top edge.
+                SidebarSurface(radius: 0)
+                    .scaleEffect(x: -1)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        #endif
+        .transition(.opacity)
+    }
+
+    /// The records under the mail, for a page too narrow for the sidebar: two
+    /// top-aligned columns rather than a LazyVGrid, because a grid row takes
+    /// its tallest cell's height and these are never the same height. EACH
+    /// SECTION KEEPS ITS COLUMN whichever others are here: moved to another it
+    /// would be rebuilt, folding shut a list the reader had opened. A column
+    /// with nothing in it gives the other the whole width.
+    private func stackedRecords(_ records: [RecordSection]) -> some View {
+        let columns = [
+            StackColumn(id: 0, sections: [.calendar, .banking].filter(records.contains)),
+            StackColumn(id: 1, sections: [.shipments, .receipts].filter(records.contains)),
+        ].filter { !$0.sections.isEmpty }
+        return VStack(spacing: Space.s8) {
+            Hairline().padding(.horizontal, Space.page)
+            HStack(alignment: .top, spacing: Space.s8) {
+                ForEach(columns) { column in
+                    VStack(spacing: Space.s8) {
+                        ForEach(column.sections, id: \.self) { zone($0) }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            // The sections inset their own words the rest of the way.
+            .padding(.horizontal, Space.page - Space.s16)
+        }
+        .environment(\.zoneSurface, .sidebar)
     }
 
     // MARK: - masthead
@@ -483,6 +535,7 @@ struct SitrepView: View {
             symbol: "eye", title: "For your eyes", count: store.sitrep.standing.count,
             // What the zone is, in the Reading zone's register.
             subtitle: "waiting on a reply or a decision from you",
+            countInBand: true,
             trailing: store.sitrep.standing.isEmpty
                 ? nil
                 : AnyView(
@@ -494,7 +547,9 @@ struct SitrepView: View {
                         store.startWalk(first.thread_id, queue: walk)
                     })
         ) {
-            VStack(spacing: 1) {
+            // ROWS OF MAIL, ruled off from each other, flat on the page.
+            VStack(spacing: 0) {
+                Hairline()
                 ForEach(Array(visible.enumerated()), id: \.element.id) { i, u in
                     // No closures passed down: a stored closure is never equal to
                     // last render's, so handing rows their actions that way meant
@@ -770,7 +825,7 @@ private struct DashHero: View {
         VStack(alignment: .leading, spacing: Space.s2) {
             GreetingLine()
             Text(title)
-                .font(Typo.hero(38))
+                .font(Typo.hero(28))
                 .foregroundStyle(Palette.ink)
                 .lineSpacing(-2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -819,9 +874,8 @@ private struct DashHero: View {
                     store.openSearch()
                 }
             }
-            // The bar and the records rail are both inset 24, so pull the
-            // cluster out until the last GLYPH (not its 30pt hit tile) lands
-            // on the rail's right edge.
+            // Pull the cluster out until the last GLYPH (not its 30pt hit
+            // tile) lands on the bar's own inset.
             .padding(.trailing, -6)
         }
     }
@@ -953,6 +1007,9 @@ private struct AuthEyesRow: View {
             .padding(.horizontal, EyesRow.hPadding)
             .padding(.vertical, Space.scaled(7))
             .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Hairline().padding(.horizontal, EyesRow.hPadding)
+            }
         }
         .buttonStyle(.plain)
         .background {
@@ -972,7 +1029,7 @@ private struct AuthEyesRow: View {
 
 /// A For-your-eyes row's inset. The row is then pulled back out by the same
 /// amount (DeskRow's idea), so its avatar sits on the zone title's line and
-/// the hover/selection wash spends the card's padding instead of indenting it.
+/// the hover/selection wash spends the page's gutter instead of indenting it.
 @MainActor
 private enum EyesRow {
     static var hPadding: CGFloat { Space.s10 }
@@ -1059,6 +1116,9 @@ private struct ObligationRow: View {
             .padding(.horizontal, EyesRow.hPadding)
             .padding(.vertical, Space.scaled(7))
             .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Hairline().padding(.horizontal, EyesRow.hPadding)
+            }
         }
         .buttonStyle(.plain)
         // A BACKGROUND, not a modifier on this body: a background is sized by its
@@ -1067,14 +1127,6 @@ private struct ObligationRow: View {
             ObligationWash(
                 index: index, cursor: cursor, hover: hover,
                 tint: overdue ? Palette.danger : Palette.accent)
-        }
-        .overlay(alignment: .leading) {
-            if overdue {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(Palette.danger)
-                    .frame(width: 2)
-                    .padding(.vertical, Space.scaled(5))
-            }
         }
         .padding(.horizontal, -EyesRow.hPadding)
         .onHover { over in
@@ -1197,12 +1249,17 @@ extension Array {
 /// A wrapping HStack, for chip rows. SwiftUI has no built-in flow layout.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    /// Take the width of the widest row rather than all that is offered, for
+    /// a flow something else has to align: one that fills its container has
+    /// no room left to be moved in.
+    var hugs = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
             if x + size.width > maxWidth, x > 0 {
@@ -1210,21 +1267,26 @@ struct FlowLayout: Layout {
                 y += rowHeight + spacing
                 rowHeight = 0
             }
+            widest = max(widest, x + size.width)
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+        if hugs { return CGSize(width: min(widest, maxWidth), height: y + rowHeight) }
         return CGSize(width: maxWidth == .infinity ? x : maxWidth, height: y + rowHeight)
     }
 
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
+        // A hugged row is exactly as wide as its bounds, so rounding must not
+        // be what wraps its last item.
+        let maxX = bounds.maxX + (hugs ? 0.5 : 0)
         var x = bounds.minX
         var y = bounds.minY
         var rowHeight: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
+            if x + size.width > maxX, x > bounds.minX {
                 x = bounds.minX
                 y += rowHeight + spacing
                 rowHeight = 0
@@ -1501,35 +1563,21 @@ struct ZonePill: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    @State private var keyWidth: CGFloat = 0
 
     private var lit: Bool { hovering && !working }
     private var strong: Bool { lit || working }
 
+    /// The keycap's inset from the plate's leading end.
+    private static var keyInset: CGFloat { Space.s2 }
+    /// Where the keycap ends, in from the pill's own leading edge.
+    private static var keyEnd: CGFloat { Space.s4 }
+    /// How far the plate reaches past the pill's leading edge to hold it.
+    private var reach: CGFloat { lit && key != nil ? keyWidth + Self.keyInset - Self.keyEnd : 0 }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.scaled(5)) {
-                // THE KEY ONLY ON HOVER. At rest the corner says what the
-                // button is; reaching for it is when the shortcut is worth
-                // teaching, so the keycap slides in then and the pill grows
-                // out to the left (it is pinned to the card's right edge).
-                if lit, let key {
-                    Text(key)
-                        .font(Typo.mono(9.5, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                        .padding(.horizontal, Space.scaled(9))
-                        .padding(.vertical, Space.s2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Palette.accentSoft)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Palette.accent.opacity(0.5), lineWidth: 0.75)
-                        )
-                        // Fades in while the pill widens: the only motion is
-                        // the left edge moving out.
-                        .transition(.opacity)
-                }
                 Image(systemName: symbol)
                     .font(Typo.ui(9.5, weight: .semibold))
                     .foregroundStyle(Palette.accent)
@@ -1538,13 +1586,33 @@ struct ZonePill: View {
                     .foregroundStyle(lit ? Palette.ink : Palette.inkDim)
                     .contentTransition(.opacity)
             }
-            .padding(.leading, lit && key != nil ? Space.scaled(3) : Space.scaled(9))
-            .padding(.trailing, Space.scaled(9))
+            .padding(.horizontal, Space.scaled(9))
             .padding(.vertical, Space.scaled(3))
-            .background(
+            // THE KEY ONLY ON HOVER. At rest the corner says what the button
+            // is; reaching for it is when the shortcut is worth teaching.
+            //
+            // NEITHER THE KEYCAP NOR THE PLATE'S REACH IS LAYOUT. A pill that
+            // changed size moved the page: the keycap is taller than the label,
+            // so the header grew and every row under it dropped. And its width
+            // moved the pill in the header at once, outside this view's
+            // animation, while the label was still travelling inside it, which
+            // threw the words to the right on the way out.
+            .background {
                 Capsule(style: .continuous)
                     .fill(Palette.accentSoft.opacity(strong ? 0.9 : 0.35))
-            )
+                    .padding(.leading, -reach)
+            }
+            .overlay(alignment: .leading) {
+                if let key {
+                    keycap(key)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }
+                        // Ends at `keyEnd` and runs out to the left from there.
+                        .offset(x: Self.keyEnd - keyWidth)
+                        .opacity(lit ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             #if os(macOS)
                 // Alive without a spinner: the flow hint's glint, all the way
                 // round the capsule, for as long as the wait lasts.
@@ -1561,6 +1629,20 @@ struct ZonePill: View {
         .animation(.easeOut(duration: 0.25), value: working)
         .help(help)
         .accessibilityLabel(working ? (workingLabel ?? accessibilityName) : accessibilityName)
+    }
+
+    private func keycap(_ key: String) -> some View {
+        Text(key)
+            .font(Typo.mono(9.5, weight: .semibold))
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, Space.scaled(9))
+            .padding(.vertical, 1)
+            .background(Capsule(style: .continuous).fill(Palette.accentSoft))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Palette.accent.opacity(0.5), lineWidth: 0.75)
+            )
+            .fixedSize()
     }
 }
 

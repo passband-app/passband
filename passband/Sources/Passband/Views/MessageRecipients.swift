@@ -173,8 +173,11 @@ private struct RecipientLineView: View {
     /// together with commas hands the reader exactly the ambiguity the parser
     /// just refused. The dot rides on the END of the name before it, so a wrap
     /// never starts a line with one.
+    ///
+    /// HUGGED, so the block can hang from the trailing edge over the user's own
+    /// bubble, and the caret sits at the end of the names.
     private var run: some View {
-        FlowLayout(spacing: 0) {
+        FlowLayout(spacing: 0, hugs: true) {
             ForEach(Array(line.people.enumerated()), id: \.element.id) { i, person in
                 HStack(spacing: 0) {
                     mark(person)

@@ -1,6 +1,6 @@
 // THE SITREP RIGHT RAIL + the reading zone. Calendar / Shipments / Banking
-// / Receipts are RECORDS, not actions: they always render, empty state and all,
-// because a column that comes and goes as mail arrives is one you stop trusting.
+// / Receipts are RECORDS, not actions. The Mac's sitrep draws a section only
+// while it has a row; the empty states here are for the phone's Quick Look.
 // These records are auto-resolved out of the attention bands at ingest, so this
 // rail is their ONLY surface — clicking a row opens the underlying email.
 
@@ -129,6 +129,7 @@ private struct CalendarSeenMarker: ViewModifier {
 /// while hovering, on the Mac — clears a package the user is done looking at.
 struct ShipmentsZone: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.zoneSurface) private var surface
     /// The Mac board's hover cursor, for `e`. `nil` on the phone, which has no
     /// hover and no keymap; the context menu is its only way to clear.
     var cursor: SitrepCursor? = nil
@@ -157,7 +158,7 @@ struct ShipmentsZone: View {
             if rows.isEmpty {
                 EmptyNote("Nothing en route.")
             } else {
-                VStack(spacing: Space.s8) {
+                VStack(spacing: surface == .card ? Space.s8 : 1) {
                     ForEach(rows) { ShipmentCard(shipment: $0, cursor: cursor) }
                 }
             }
@@ -168,12 +169,21 @@ struct ShipmentsZone: View {
 
 private struct ShipmentCard: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.zoneSurface) private var surface
     let shipment: Shipment
     let cursor: SitrepCursor?
 
     @State private var hovering = false
 
     private var title: String { shipment.displayTitle }
+
+    private var flat: Bool { surface != .card }
+
+    private var wash: Color {
+        let lit = hovering && target != nil
+        if flat { return lit ? Palette.hairline.opacity(SelectionTone.hover) : .clear }
+        return Palette.hairline.opacity(lit ? 0.85 : 0.5)
+    }
 
     /// Status → tone: out_for_delivery is the loud one, delivered fades back.
     private var tone: Color {
@@ -311,6 +321,14 @@ private struct ShipmentCard: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
+                    // Plain words under the name in the sidebar, where a
+                    // second pill on a line of its own floats loose.
+                    if flat, let etaText {
+                        Text(etaText)
+                            .font(Typo.micro)
+                            .foregroundStyle(etaTone)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Chip(
@@ -321,7 +339,7 @@ private struct ShipmentCard: View {
             // Conditional on the chip, not a row holding an empty `if`: an
             // always-present HStack still spends the VStack's spacing on both
             // sides of nothing.
-            if let etaText {
+            if !flat, let etaText {
                 HStack(spacing: Space.scaled(7)) {
                     Chip(text: etaText, tone: etaTone)
                     Spacer(minLength: 0)
@@ -334,12 +352,16 @@ private struct ShipmentCard: View {
                     .lineLimit(1)
             }
         }
-        .padding(Space.scaled(9))
+        // A well of its own on a card; in the sidebar a plain row, on the
+        // same inset and wash as the records around it.
+        .padding(.horizontal, flat ? RecordRowStyle.hPadding : Space.scaled(9))
+        .padding(.vertical, flat ? Space.s6 : Space.scaled(9))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: Radius.well, style: .continuous)
-                .fill(Palette.hairline.opacity(hovering && target != nil ? 0.85 : 0.5))
+            RoundedRectangle(cornerRadius: flat ? Radius.row : Radius.well, style: .continuous)
+                .fill(wash)
         )
+        .padding(.horizontal, flat ? -RecordRowStyle.hPadding : 0)
         .contentShape(Rectangle())
         .onTapGesture { if let target { store.openThread(target, from: .sitrepCard) } }
         .warmsThreadOnHover(target)
@@ -549,14 +571,16 @@ struct BankingZone: View {
             }
         }
         .task { await store.refreshZones() }
-        // THE SEEN-SIGNAL. The stamp belongs to this zone, not to the app: the
-        // Mac mounts it on the sitrep page, the phone on the Quick Look tab, and
-        // a session spent entirely in Mail must not clear a card nobody looked
-        // at. Showing and hiding are both reported (the window's clearing
-        // rides on them), as the page shows and hides rather than as it
-        // mounts: the board is kept mounted behind other pages.
-        .onPageShown { SitrepWindow.shared.surfaceAppeared() }
-        .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        // THE SEEN-SIGNAL, on the phone: its Quick Look always mounts this zone.
+        // The Mac mounts it only while it has rows, so there a bill arriving in
+        // the background would report itself seen and a visit to a board with
+        // no bills would report nothing; the Mac's page reports it instead
+        // (SitrepView). Both go by the page showing and hiding, not by mounts:
+        // a page kept mounted off screen was not looked at.
+        #if os(iOS)
+            .onPageShown { SitrepWindow.shared.surfaceAppeared() }
+            .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        #endif
     }
 
     private func institutionLabel(_ r: BankingRecord) -> String {
@@ -1141,9 +1165,11 @@ struct EmptyNote: View {
 
 /// THE BOARD'S ONE "N MORE" FOLD: For your eyes, Reading and Billing all
 /// open and close their overflow with this, so the three read as the same
-/// gesture. A quiet glass pill on the leading edge, lowercase like the rest
-/// of the board's small print. The caller owns the state and the animation.
+/// gesture, lowercase like the rest of the board's small print. On a card it
+/// is a quiet glass pill on the leading edge; in a flat list it is the list's
+/// own last row. The caller owns the state and the animation.
 struct ZoneExpander: View {
+    @Environment(\.zoneSurface) private var surface
     let overflow: Int
     let expanded: Bool
     let action: () -> Void
@@ -1151,9 +1177,38 @@ struct ZoneExpander: View {
     /// Shared so a button press and arrowing off the end open the same way.
     static let animation: Animation = .smooth(duration: 0.28)
 
+    private var label: String { expanded ? "show less" : "\(overflow) more" }
+
+    private var rowInset: CGFloat {
+        surface == .page ? DeskRow.hPadding : RecordRowStyle.hPadding
+    }
+
     var body: some View {
+        if surface == .card { pill } else { row }
+    }
+
+    private var row: some View {
         Button(action: action) {
-            Text(expanded ? "show less" : "\(overflow) more")
+            HStack(spacing: Space.s6) {
+                Image(systemName: "chevron.down")
+                    .font(Typo.ui(9, weight: .semibold))
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+                Text(label)
+                    .font(Typo.chip)
+            }
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, rowInset)
+            .padding(.vertical, surface == .page ? Space.scaled(9) : Space.scaled(5))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RecordRowStyle())
+        .padding(.horizontal, -rowInset)
+    }
+
+    private var pill: some View {
+        Button(action: action) {
+            Text(label)
                 .font(Typo.micro)
                 .foregroundStyle(Palette.inkFaint)
                 .padding(.horizontal, Space.scaled(11))

@@ -6,25 +6,64 @@
 
 import SwiftUI
 
+/// The dark values the Mac and the phone do not share. The Mac's night is a
+/// neutral charcoal page between smoked-steel sidebars, with the icon's
+/// envelope blue and one touch of its peach; the phone keeps the blue-black
+/// one. Light is the same on both.
+private enum Night {
+    #if os(macOS)
+        static let accent = Color(hex: 0x58A8D6)
+        static let accentInk = Color(hex: 0x8FCBEC)
+        static let tint = Color(hex: 0x3D8FBD)
+        static let reader = Color(hex: 0x1A1B1D)
+        static let canvas = Color(hex: 0x151617)
+    #else
+        static let accent = Color(hex: 0x4E9BEA)
+        static let accentInk = Color(hex: 0x82BAF5)
+        static let tint = Color(hex: 0x2B7FD4)
+        static let reader = Color(hex: 0x131A24)
+        static let canvas = Color(hex: 0x0E141D)
+    #endif
+}
+
 enum Palette {
     // MARK: - the accent
 
     /// The passband blue. Saturated on purpose.
     static let accent = Color(
-        light: Color(hex: 0x2B7FD4), dark: Color(hex: 0x4E9BEA))
+        light: Color(hex: 0x2B7FD4), dark: Night.accent)
     /// Deeper blue for amounts, links and pressed states.
     static let accentInk = Color(
-        light: Color(hex: 0x1C63AE), dark: Color(hex: 0x82BAF5))
+        light: Color(hex: 0x1C63AE), dark: Night.accentInk)
     /// The wash behind a selected row / CTA fill.
     static let accentSoft = Color(
         light: Color(hex: 0x2B7FD4).opacity(0.14),
-        dark: Color(hex: 0x4E9BEA).opacity(0.20))
+        dark: Night.accent.opacity(0.20))
 
     /// The glass tint the app's own chrome uses. Alpha stays low: a tint this
     /// saturated stops being glass and becomes a blue box.
-    static let glassTint = Color(hex: 0x2B7FD4).opacity(0.10)
+    static let glassTint = Color(
+        light: Color(hex: 0x2B7FD4).opacity(0.10), dark: Night.tint.opacity(0.10))
     /// A stronger tint for surfaces that must read as "passband's own".
-    static let glassTintStrong = Color(hex: 0x2B7FD4).opacity(0.18)
+    static let glassTintStrong = Color(
+        light: Color(hex: 0x2B7FD4).opacity(0.18), dark: Night.tint.opacity(0.18))
+
+    /// The ground the Mac sitrep's mail sits on. In light, between the window
+    /// backdrop and a glass card: a card's own value reads as white at the size
+    /// of a page. A THIN wash, so the wallpaper still comes through it.
+    /// Nothing in dark: the backdrop is the page there.
+    static let pageGround = Color(
+        light: Color.white.opacity(0.18), dark: .clear)
+
+    /// The tint over the sidebar material: passband blue by day, smoked steel
+    /// by night.
+    static let sidebar = Color(
+        light: Color(hex: 0x2B7FD4).opacity(0.05), dark: Color(hex: 0x567CA9).opacity(0.14))
+
+    /// The For-your-eyes count on the Mac: at night, the icon's peach, and
+    /// nothing else wears it. By day it is a count like any other.
+    static let bandSoft = Color(light: hairline, dark: Color(hex: 0xFFA35E).opacity(0.22))
+    static let bandInk = Color(light: inkFaint, dark: Color(hex: 0xFFC59A))
 
     /// Search evidence is distinct from blue selection and unfinished status.
     static let searchMatch = Color(light: Color(hex: 0xFAEDC3), dark: Color(hex: 0x594B29))
@@ -108,7 +147,7 @@ enum Palette {
     /// Long-form mail is a reading PAGE, not a glass panel: body copy must never
     /// sit on a busy wallpaper, so message cards stay solid.
     static let readerBackground = Color(
-        light: Color(hex: 0xF7FAFD), dark: Color(hex: 0x131A24))
+        light: Color(hex: 0xF7FAFD), dark: Night.reader)
 
     /// A Reading card whose newest mail is something to read rather than a
     /// promotion: a faint warm paper tint, so the pieces worth sitting down
@@ -117,7 +156,7 @@ enum Palette {
         light: Color(hex: 0xC9A15A).opacity(0.32), dark: Color(hex: 0xE8CF9E).opacity(0.20))
 
     /// The stand-in canvas when glass has nothing to sample.
-    static let canvas = Color(light: Color(hex: 0xEDF3FA), dark: Color(hex: 0x0E141D))
+    static let canvas = Color(light: Color(hex: 0xEDF3FA), dark: Night.canvas)
 
     // MARK: - avatar palette
 

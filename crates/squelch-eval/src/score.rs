@@ -486,6 +486,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ),
     ("outreach.wanted", Coverage::Labels(&["outreach_wanted"])),
     (
+        "outreach.ai_written",
+        Coverage::Unscored(
+            "a guess with no gold or label; it is one input to the model's own shape and wanted, and the application never reads it",
+        ),
+    ),
+    (
         "outreach.shape",
         Coverage::Unscored(
             "no gold or label says how personal a pitch is; triage places nothing by it, it only picks which pitches the sender research looks into",

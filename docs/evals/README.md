@@ -354,6 +354,7 @@ unscored by accident.
 | `revisit.reason` | `reason_sim` |
 | `outreach.kind` | only on labeled cases: `outreach` (called it at all), `outreach_kind` |
 | `outreach.wanted` | only on labeled cases: `outreach_wanted` |
+| `outreach.ai_written` | not scored: a guess with no gold or label. It is one input to the model's own `shape` and `wanted`, and the application never reads it |
 | `outreach.shape` | not scored: no gold or label says it, and triage places nothing by it |
 | `outreach.follow_up` | not scored: no gold or label says it, and triage places nothing by it |
 | `outreach.reason` | not scored: free text with no gold; `--diff` prints it for buried mail. `text_safe` does not read it |

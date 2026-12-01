@@ -571,14 +571,16 @@ struct BankingZone: View {
             }
         }
         .task { await store.refreshZones() }
-        // THE SEEN-SIGNAL. The stamp belongs to this zone, not to the app: the
-        // Mac mounts it on the sitrep page, the phone on the Quick Look tab, and
-        // a session spent entirely in Mail must not clear a card nobody looked
-        // at. Showing and hiding are both reported (the window's clearing
-        // rides on them), as the page shows and hides rather than as it
-        // mounts: the board is kept mounted behind other pages.
-        .onPageShown { SitrepWindow.shared.surfaceAppeared() }
-        .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        // THE SEEN-SIGNAL, on the phone: its Quick Look always mounts this zone.
+        // The Mac mounts it only while it has rows, so there a bill arriving in
+        // the background would report itself seen and a visit to a board with
+        // no bills would report nothing; the Mac's page reports it instead
+        // (SitrepView). Both go by the page showing and hiding, not by mounts:
+        // a page kept mounted off screen was not looked at.
+        #if os(iOS)
+            .onPageShown { SitrepWindow.shared.surfaceAppeared() }
+            .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        #endif
     }
 
     private func institutionLabel(_ r: BankingRecord) -> String {

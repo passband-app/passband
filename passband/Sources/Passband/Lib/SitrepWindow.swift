@@ -2,10 +2,11 @@
 // last SAW the zone — whichever reaches further back. Without a window the
 // banking card held its latest 8 rows forever, some a week stale (issue #82).
 //
-// The seen-stamp belongs to the SURFACE, not the app. The zone reports its own
-// lifecycle (the Mac mounts it on the sitrep page, the phone under its sitrep
-// board — one zone, so both platforms get the right signal for free), and the
-// stamp advances only while one is on screen: at appearance, at disappearance,
+// The seen-stamp belongs to the SURFACE, not the app. On the phone that is the
+// zone, always mounted under its board. On the Mac it is the sitrep page: an
+// empty zone is not drawn there, and a look at a board with no bills is still a
+// look. The stamp advances only while one is on screen: at appearance (with the
+// app active; behind another app nothing is being seen), at disappearance,
 // and when the app resigns active or terminates WITH one showing. A session
 // spent entirely in Mail clears nothing, because nothing was seen.
 //
@@ -86,11 +87,12 @@ final class SitrepWindow {
 
     // MARK: - the seen-signal
 
-    /// A windowed zone landed on screen. The rows it is about to render are
-    /// being seen right now.
+    /// A windowed surface landed on screen. What it is about to render is
+    /// being seen right now, unless the app is not in front: a hidden login
+    /// launch mounts the board for nobody. Resigning active stamps the rest.
     func surfaceAppeared() {
         visibleSurfaces += 1
-        stamp()
+        if Platform.isAppActive { stamp() }
     }
 
     /// The zone left the screen — the last moment it was seen, which is the

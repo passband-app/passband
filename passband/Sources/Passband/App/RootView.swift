@@ -662,10 +662,12 @@ struct MainShell: View {
     }
 
     /// Whether the sitrep's head is on screen, to be carried over the rail.
-    /// Not in fullscreen, where the rail itself runs to the true top.
+    /// Not in fullscreen, where the rail itself runs to the true top; nor
+    /// under the connection banner, which pushes the head down off the rail's
+    /// line; nor beside a composer opened out over the page.
     private var sitrepHead: Bool {
-        store.activeView == .sitrep && !store.daemonDown && contentPage == nil
-            && !pageCovered && !QuietBoard.shared.isQuiet && !WindowState.shared.isFullscreen
+        store.activeView == .sitrep && store.refreshError == nil && contentPage == nil
+            && !(store.composeOpen && store.composeExpanded) && !pageCovered && !QuietBoard.shared.isQuiet && !WindowState.shared.isFullscreen
     }
 
     @ViewBuilder

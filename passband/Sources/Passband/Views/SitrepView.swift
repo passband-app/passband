@@ -103,9 +103,9 @@ struct SitrepView: View {
     /// Below this page width the records sidebar gives its column up and its
     /// sections stack under the mail, the whole page scrolling as one — a
     /// squeezed side-by-side starves the list first, and the list is the work
-    /// surface. At the window's minimum the page measures ~920, so a sidebar
-    /// stays put in every window and only a pane opened beside the page (the
-    /// composer) sends it under.
+    /// surface. At the window's minimum the page measures ~920, so in compact
+    /// only a pane opened beside the page (the composer) sends it under; in
+    /// comfortable the narrowest windows do too.
     ///
     /// Stated as the narrowest mail list worth a sidebar beside it (560, a
     /// measure, since it is one-liners that have to fit) plus the sidebar.
@@ -184,6 +184,12 @@ struct SitrepView: View {
         .onChange(of: quiet, initial: true) { _, q in
             if pageActive { QuietBoard.shared.isQuiet = q }
         }
+        #if os(macOS)
+            // THE SEEN-SIGNAL for billing's window, here and not on its
+            // section, which is mounted only while it has rows.
+            .onPageShown { SitrepWindow.shared.surfaceAppeared() }
+            .onPageHidden { SitrepWindow.shared.surfaceDisappeared() }
+        #endif
         .onPageShown { QuietBoard.shared.isQuiet = quiet }
         .onPageHidden { QuietBoard.shared.isQuiet = false }
         #if os(macOS)
@@ -362,6 +368,12 @@ struct SitrepView: View {
         }
     }
 
+    private struct StackColumn: Identifiable {
+        /// Which column it is, whatever is in it now.
+        let id: Int
+        let sections: [RecordSection]
+    }
+
     // MARK: - columns
 
     /// The work-surface zones, shared by both layouts. The status strip is NOT
@@ -434,19 +446,22 @@ struct SitrepView: View {
     }
 
     /// The records under the mail, for a page too narrow for the sidebar: two
-    /// top-aligned columns, dealt out in order, rather than a LazyVGrid,
-    /// because a grid row takes its tallest cell's height and these are never
-    /// the same height. A lone section takes the whole width.
+    /// top-aligned columns rather than a LazyVGrid, because a grid row takes
+    /// its tallest cell's height and these are never the same height. EACH
+    /// SECTION KEEPS ITS COLUMN whichever others are here: moved to another it
+    /// would be rebuilt, folding shut a list the reader had opened. A column
+    /// with nothing in it gives the other the whole width.
     private func stackedRecords(_ records: [RecordSection]) -> some View {
-        let columns = [0, 1].map { side in
-            records.enumerated().filter { $0.offset % 2 == side }.map(\.element)
-        }.filter { !$0.isEmpty }
+        let columns = [
+            StackColumn(id: 0, sections: [.calendar, .banking].filter(records.contains)),
+            StackColumn(id: 1, sections: [.shipments, .receipts].filter(records.contains)),
+        ].filter { !$0.sections.isEmpty }
         return VStack(spacing: Space.s8) {
             Hairline().padding(.horizontal, Space.page)
             HStack(alignment: .top, spacing: Space.s8) {
-                ForEach(columns, id: \.first) { column in
+                ForEach(columns) { column in
                     VStack(spacing: Space.s8) {
-                        ForEach(column, id: \.self) { zone($0) }
+                        ForEach(column.sections, id: \.self) { zone($0) }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -859,9 +874,8 @@ private struct DashHero: View {
                     store.openSearch()
                 }
             }
-            // The bar and the records rail are both inset 24, so pull the
-            // cluster out until the last GLYPH (not its 30pt hit tile) lands
-            // on the rail's right edge.
+            // Pull the cluster out until the last GLYPH (not its 30pt hit
+            // tile) lands on the bar's own inset.
             .padding(.trailing, -6)
         }
     }

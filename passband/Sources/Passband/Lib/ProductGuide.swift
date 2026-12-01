@@ -288,7 +288,7 @@ enum ProductGuide {
         - For your eyes: the to-do list. Mail with a real obligation or date, and live conversations with people the user writes to. It shows 10 rows, then a "more" button. Reading an email keeps it there; marking it done clears it.
         - Reading: newsletters, announcements and offers, one card per sender. Clicking a card opens that sender's latest email, and the left and right arrows step through the rest of theirs.
 
-        Right column, records pulled out of the mail (on the Mac each section shows only while it has something in it, and the column hides when all four are empty):
+        Right sidebar, records pulled out of the mail (on the Mac each section shows only while it has something in it, the sidebar hides when all four are empty, and on a narrow page the sections sit below the mail):
         - Calendar: invites, reservations and changes to them. An item leaves once it starts.
         - Shipments: packages in flight and anything delivered today, with the carrier's own status.
         - Billing: bills, statements and bank alerts from the last day, or since the user last looked.
@@ -310,7 +310,7 @@ enum ProductGuide {
         - Hover a package and press e to clear it until its next update. Right-click has "Clear this package".
         - Hover a Reading card and press e to mark everything from that sender done. That one cannot be undone.
 
-        Clearing out Reading (a pill at the top right of the Reading card, on the Mac):
+        Clearing out Reading (a pill at the top right of Reading, on the Mac):
         - "smart clear" clears what has plainly run its course in one press: events that already happened, offers that ended, mail that is no longer current, promotions over a week old, and promotions from senders the user never opens or only glances at. It can take up to about 20 seconds. A receipt card at the bottom right then says how many emails were cleared and why, with an Undo button. Undo, or the u key, puts all of it back, and stays for 30 seconds.
         - "View full list" on that receipt opens a page listing every email that was cleared: its subject, its sender and why. The undo timer is paused while that page is open. On it, u undoes everything, and Return or Esc confirms and goes back with the timer carrying on from where it stopped.
 

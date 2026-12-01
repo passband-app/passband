@@ -488,7 +488,7 @@ struct SitrepView: View {
                 Text("passband")
                     .font(Typo.serif(19, weight: .medium))
                     .foregroundStyle(Palette.ink)
-                Text("sitrep")
+                Text("home")
                     .font(Typo.micro)
                     .foregroundStyle(Palette.inkFaintest)
                     .textCase(.uppercase)

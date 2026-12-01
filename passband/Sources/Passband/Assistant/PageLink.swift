@@ -12,6 +12,7 @@
 import Foundation
 
 enum PageLink: String, CaseIterable, Sendable {
+    /// The Home page. Saved chats store this name, so it keeps the old one.
     case sitrep
     case calendar
     case emails
@@ -78,7 +79,7 @@ enum PageLink: String, CaseIterable, Sendable {
     /// each name means, so the two can never describe different pages.
     var blurb: String {
         switch self {
-        case .sitrep: "The home board: what needs you, what to read, today's records."
+        case .sitrep: "What needs you, what to read, today's records."
         case .calendar: "Month, week and agenda, with events found in your mail."
         case .emails: "Every message in one list."
         case .sent: "Mail you sent."

@@ -2028,6 +2028,80 @@ async fn gmail_stops_at_the_warning_page_and_holds_nothing() {
     assert!(!h.invite_is_available().await, "and now it is held");
 }
 
+/// Every step of a Gmail signup is counted at the moment it happens, and a
+/// refused answer from Google is not an approval.
+#[tokio::test]
+async fn gmail_signup_steps_are_counted_as_they_happen() {
+    let h = Harness::new().await;
+    let counts = async || {
+        let c = h
+            .state
+            .store()
+            .gmail_step_counts(chrono::Utc::now())
+            .await
+            .unwrap();
+        [
+            c.shown,
+            c.sent_to_google,
+            c.approved,
+            c.signed_up,
+            c.outlook,
+        ]
+    };
+    let form = format!("invite={}&provider=google", urlencode(&h.invite_code));
+
+    assert_eq!(counts().await, [0; 5]);
+    // Twice: a refresh is the same person.
+    h.post_form("/signup", form.clone()).await;
+    h.post_form("/signup", form).await;
+    assert_eq!(counts().await, [1, 0, 0, 0, 0]);
+
+    let (consent, cookie) = h.start_signup("ada").await;
+    assert_eq!(counts().await, [1, 1, 0, 0, 0]);
+    let denied = format!(
+        "/oauth/callback?error=access_denied&state={}",
+        state_param(&consent)
+    );
+    h.get(&denied, Some(&cookie)).await;
+    assert_eq!(counts().await, [1, 1, 0, 0, 0], "a no is not an approval");
+
+    // Approved, and then setup fails: it stops one step short.
+    let (consent, cookie) = h.start_signup("ada").await;
+    h.rec.lock().unwrap().taken.push("ada".to_string());
+    let callback = format!("/oauth/callback?code=c1&state={}", state_param(&consent));
+    let (status, _, _) = h.get(&callback, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(counts().await, [1, 1, 1, 0, 0]);
+
+    let invite = h.invite_code.clone();
+    let (status, body) = h.run_signup("grace", &invite).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(counts().await, [1, 1, 1, 1, 0]);
+}
+
+/// Seeing the Gmail page and signing up with Outlook is not a Gmail signup,
+/// and not a lost person either.
+#[tokio::test]
+async fn switching_to_outlook_is_counted_as_outlook() {
+    let h = Harness::new().await;
+    let form = format!("invite={}&provider=google", urlencode(&h.invite_code));
+    h.post_form("/signup", form).await;
+    h.rec.lock().unwrap().ms_inbox_to = vec![MS_MAILBOX.into(), MS_MAILBOX.into()];
+    let (status, body) = h.run_outlook_signup("ada").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let c = h
+        .state
+        .store()
+        .gmail_step_counts(chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        (c.shown, c.sent_to_google, c.signed_up, c.outlook),
+        (1, 0, 0, 1)
+    );
+}
+
 /// Going Back from Google and pressing the button again works at once, in the
 /// browser that holds the code. The first attempt is dead afterwards, so one
 /// code still makes one mailbox.

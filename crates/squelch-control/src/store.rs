@@ -374,6 +374,24 @@ CREATE TABLE IF NOT EXISTS llm_auto_topups (
     unconfirmed_alerted_at TEXT COLLATE \"C\",
     PRIMARY KEY (tenant_id, cycle_start)
 );
+
+-- HOW FAR EACH GMAIL SIGNUP GOT past the page that explains Google's warning
+-- (`crate::pages::google_warning`), one row per invite that was shown it, so a
+-- refresh or a retry is not a second person. An invite id, a time and a step:
+-- no address, no session, nothing about the browser.
+--
+-- NO FOREIGN KEY, and not columns on `invite_codes`: a re-send DELETES the
+-- unspent code it replaces, and whoever gave up here is who gets a re-send.
+-- Their drop-off has to outlive their code. Invite ids are never reused.
+CREATE TABLE IF NOT EXISTS gmail_signups (
+    invite_id BIGINT PRIMARY KEY,
+    shown_at  TEXT COLLATE \"C\" NOT NULL,
+    -- The furthest step reached (see `GmailStep`). ONE NUMBER THAT ONLY RISES,
+    -- so a later step implies every earlier one and a retry lowers nothing.
+    step      SMALLINT NOT NULL DEFAULT 0,
+    -- Shown the page, then signed up with Outlook instead.
+    outlook   BOOLEAN NOT NULL DEFAULT FALSE
+);
 ";
 
 /// Columns added to `invite_codes` after the first deployment, with the type
@@ -662,6 +680,33 @@ pub struct FeatureBoard {
     pub tenants: Vec<FeatureTenant>,
     /// Features that are on for every tenant.
     pub everyone: BTreeSet<String>,
+}
+
+/// How far a Gmail signup got after it was shown the page about Google's
+/// warning. Stored as the number, so the order is the meaning: never renumber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i16)]
+pub enum GmailStep {
+    /// Pressed "Continue to Google" and was sent there.
+    SentToGoogle = 1,
+    /// Came back from Google with access approved. Google's warning and its
+    /// permission screen both sit between this and the step before, and nothing
+    /// here can tell which of the two stopped somebody.
+    Approved = 2,
+    /// Has a mailbox.
+    SignedUp = 3,
+}
+
+/// How many invites reached each step. Each count includes the ones after it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GmailStepCounts {
+    pub shown: i64,
+    pub sent_to_google: i64,
+    pub approved: i64,
+    pub signed_up: i64,
+    /// Of the ones that did not finish with Gmail, how many signed up with
+    /// Outlook. Off the Gmail path, but not lost.
+    pub outlook: i64,
 }
 
 pub struct ControlStore {
@@ -2225,6 +2270,77 @@ impl ControlStore {
         Ok(())
     }
 
+    /// This invite was shown the page about Google's warning. The first time
+    /// is the one kept.
+    pub async fn record_gmail_shown(&self, invite_id: i64, now: DateTime<Utc>) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                "INSERT INTO gmail_signups(invite_id, shown_at) VALUES($1, $2)
+                 ON CONFLICT (invite_id) DO NOTHING",
+                &[&invite_id, &stamp(now)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// This invite reached `step`. Nothing happens for one that was never shown
+    /// the page (a signup already under way when this shipped).
+    pub async fn record_gmail_step(&self, invite_id: i64, step: GmailStep) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                "UPDATE gmail_signups SET step = GREATEST(step, $2) WHERE invite_id = $1",
+                &[&invite_id, &(step as i16)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// This invite signed up with Outlook. Nothing happens unless it had been
+    /// shown the Gmail page first.
+    pub async fn record_gmail_to_outlook(&self, invite_id: i64) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                "UPDATE gmail_signups SET outlook = TRUE WHERE invite_id = $1",
+                &[&invite_id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The counts for every invite first shown the page at or before
+    /// `shown_by`. The caller passes a time in the past, so that somebody in
+    /// the middle of it is not counted as having left.
+    pub async fn gmail_step_counts(&self, shown_by: DateTime<Utc>) -> Result<GmailStepCounts> {
+        let row = self
+            .client()
+            .await?
+            .query_one(
+                "SELECT COUNT(*),
+                        COUNT(*) FILTER (WHERE step >= $2),
+                        COUNT(*) FILTER (WHERE step >= $3),
+                        COUNT(*) FILTER (WHERE step >= $4),
+                        COUNT(*) FILTER (WHERE outlook AND step < $4)
+                   FROM gmail_signups WHERE shown_at <= $1",
+                &[
+                    &stamp(shown_by),
+                    &(GmailStep::SentToGoogle as i16),
+                    &(GmailStep::Approved as i16),
+                    &(GmailStep::SignedUp as i16),
+                ],
+            )
+            .await?;
+        Ok(GmailStepCounts {
+            shown: row.try_get(0)?,
+            sent_to_google: row.try_get(1)?,
+            approved: row.try_get(2)?,
+            signed_up: row.try_get(3)?,
+            outlook: row.try_get(4)?,
+        })
+    }
+
     /// Every signed-up person's retention dates, for the overview's panel.
     ///
     /// UNCAPPED BY THE LISTING, on purpose: [`ControlStore::list_users`] keeps
@@ -3401,6 +3517,51 @@ SQUELCH_TEST_PG_URL is not set, and these tests run against a real Postgres.
         // The holder still has it: nothing about the refusal moved the hold.
         let (by, _) = reservation(&s, id).await;
         assert_eq!(by.as_deref(), Some("session-a"));
+    }
+
+    /// Steps only rise, a repeat is not a second person, the unsettled are left
+    /// out, and a re-send deleting the code does not delete the drop-off.
+    #[tokio::test]
+    async fn gmail_steps_count_each_invite_once_and_outlive_it() {
+        let s = store().await;
+        let t = now();
+        let (_, finished) = held(&s, "session-a").await;
+        let gave_up = s.insert_invite("gave-up", t + days(1), None).await.unwrap();
+
+        for id in [finished, gave_up, finished] {
+            s.record_gmail_shown(id, t).await.unwrap();
+        }
+        s.record_gmail_shown(9_001, t).await.unwrap();
+        s.record_gmail_to_outlook(9_001).await.unwrap();
+        s.record_gmail_shown(9_002, t + days(1)).await.unwrap();
+
+        // A missed write in the middle: the last step implies it.
+        s.record_gmail_step(finished, GmailStep::SignedUp)
+            .await
+            .unwrap();
+        s.record_gmail_step(finished, GmailStep::SentToGoogle)
+            .await
+            .unwrap();
+        s.record_gmail_step(gave_up, GmailStep::SentToGoogle)
+            .await
+            .unwrap();
+        // Never shown the page, so not part of this.
+        s.record_gmail_step(9_003, GmailStep::SignedUp)
+            .await
+            .unwrap();
+        s.record_gmail_to_outlook(9_004).await.unwrap();
+
+        assert!(s.revoke_unheld_invite(gave_up, t).await.unwrap());
+        assert_eq!(
+            s.gmail_step_counts(t).await.unwrap(),
+            GmailStepCounts {
+                shown: 3,
+                sent_to_google: 2,
+                approved: 1,
+                signed_up: 1,
+                outlook: 1,
+            }
+        );
     }
 
     /// A signup abandoned at Google costs the code nothing beyond the session's

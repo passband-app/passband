@@ -1481,6 +1481,7 @@ mod tests {
     use super::*;
     use crate::admin_views::tests::{row, waiting};
     use crate::admin_views::{admin_login, admin_overview};
+    use crate::store::GmailStepCounts;
     use axum::body::to_bytes;
 
     /// The mailbox is ESCAPED on the confirmation page (the store holds
@@ -2059,6 +2060,7 @@ mod tests {
                     row(2, "bob@example.com", true),
                 ]),
                 Some(&[]),
+                Some(&GmailStepCounts::default()),
                 None,
             ))
             .await,
@@ -2097,6 +2099,7 @@ mod tests {
             body_of(admin_overview(
                 Some(&[waiting(1, "ada@example.com")]),
                 Some(&[]),
+                Some(&GmailStepCounts::default()),
                 None,
             ))
             .await,
@@ -2173,7 +2176,12 @@ mod tests {
             problem(StatusCode::BAD_REQUEST, "Nope", "Try again."),
             console_problem(StatusCode::BAD_REQUEST, "Nope", "Try again."),
             admin_login(None),
-            admin_overview(Some(&[waiting(1, "ada@example.com")]), Some(&[]), None),
+            admin_overview(
+                Some(&[waiting(1, "ada@example.com")]),
+                Some(&[]),
+                Some(&GmailStepCounts::default()),
+                None,
+            ),
         ] {
             let h = r.headers().clone();
             assert_eq!(h[header::X_FRAME_OPTIONS], "DENY");

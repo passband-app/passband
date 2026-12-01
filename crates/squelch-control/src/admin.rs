@@ -1161,7 +1161,7 @@ async fn view(state: &ControlState, place: &Place, flash: Option<Banner<'_>>) ->
             Ok(None) => views::admin_no_person(counts.as_ref(), NO_SUCH_ROW),
             Err(e) => {
                 tracing::error!(id, error = %e, "reading a user row failed");
-                views::admin_overview(None, None, Some(Banner::Stop(STORE_TROUBLE)))
+                views::admin_overview(None, None, None, Some(Banner::Stop(STORE_TROUBLE)))
             }
         };
     }
@@ -1186,7 +1186,19 @@ async fn view(state: &ControlState, place: &Place, flash: Option<Banner<'_>>) ->
                     None
                 }
             };
-            views::admin_overview(rows.as_deref(), retention.as_deref(), flash)
+            // The same terms: a failure costs its own panel.
+            let gmail = match state
+                .store()
+                .gmail_step_counts(Utc::now() - views::GMAIL_SETTLE)
+                .await
+            {
+                Ok(counts) => Some(counts),
+                Err(e) => {
+                    tracing::error!(error = %e, "reading the gmail signup steps failed");
+                    None
+                }
+            };
+            views::admin_overview(rows.as_deref(), retention.as_deref(), gmail.as_ref(), flash)
         }
     }
 }

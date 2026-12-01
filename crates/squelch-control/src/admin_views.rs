@@ -26,7 +26,9 @@ use chrono::{DateTime, Datelike, Utc};
 use squelch_core::features::Feature;
 
 use crate::pages::{console, console_app, escape_html, percent_encode};
-use crate::store::{FeatureBoard, RetentionFacts, USER_APPROVED_LIMIT, USER_PENDING, UserRow};
+use crate::store::{
+    FeatureBoard, GmailStepCounts, RetentionFacts, USER_APPROVED_LIMIT, USER_PENDING, UserRow,
+};
 
 /// The hidden field that says where an action came from. See [`Place`].
 pub const NEXT_FIELD: &str = "next";
@@ -967,13 +969,15 @@ fn unavailable() -> String {
 /// read, and Users is the page you work.
 ///
 /// Usage data lives here too, as panels under the pipeline: Retention, fed by
-/// `retention`, which is `None` when the store did not answer that read.
+/// `retention`, and Gmail signup, fed by `gmail`. Each is `None` when the store
+/// did not answer that read.
 ///
 /// ALWAYS 200, even with a banner: a banner over a real state is a finished
 /// page.
 pub fn admin_overview(
     rows: Option<&[UserRow]>,
     retention: Option<&[RetentionFacts]>,
+    gmail: Option<&GmailStepCounts>,
     flash: Option<Banner>,
 ) -> Response {
     let here = Place::Overview;
@@ -994,9 +998,17 @@ pub fn admin_overview(
 {needs}
 {conversion}
 </div>
+{gmail}
 {retention}
 {feed}"#,
                 scope = scope(&c),
+                gmail = panel(
+                    "",
+                    "Gmail signup",
+                    None,
+                    "",
+                    &gmail.map_or_else(unavailable, gmail_panel)
+                ),
                 needs = panel("", "Needs you", None, "", &needs_you(rows, &c)),
                 conversion = panel("", "Conversion", None, "", &conversion(rows, &c)),
                 retention = panel(
@@ -1112,6 +1124,59 @@ fn conversion(rows: &[UserRow], c: &Counts) -> String {
             c.signed_up,
             to_device
         ),
+    )
+}
+
+/// How long after somebody is first shown the Gmail warning page before they
+/// are counted, so nobody still going through it reads as having left. Well
+/// past the ten minutes a trip to Google may take.
+pub const GMAIL_SETTLE: chrono::Duration = chrono::Duration::minutes(30);
+
+/// Where Gmail signups stop, from the page about Google's warning onward. Each
+/// row counts, against the row above it, who got there and who did not.
+///
+/// THE GOOGLE ROW COVERS TWO OF GOOGLE'S SCREENS, the warning and the
+/// permissions, and the panel says so: nothing of ours runs on either, so a
+/// number that blamed the warning alone would be made up.
+fn gmail_panel(c: &GmailStepCounts) -> String {
+    if c.shown == 0 {
+        return r#"<p class="muted empty">No Gmail signups to count yet. They appear 30 minutes after someone first sees the warning guide.</p>"#.to_string();
+    }
+    let row = |label: &str, n: i64, of: i64| {
+        let (rate, left) = if of > 0 {
+            let pct = |n: i64| (n as f64 / of as f64 * 100.0).round();
+            (
+                format!("{}%", pct(n)),
+                format!("{} ({}%)", of - n, pct(of - n)),
+            )
+        } else {
+            ("none yet".to_string(), "0".to_string())
+        };
+        format!(
+            r#"<tr><td class="who">{label}</td><td class="when">{n} of {of}</td><td class="when">{rate}</td><td class="when">{left}</td></tr>
+"#
+        )
+    };
+    let outlook = if c.outlook > 0 {
+        format!(
+            " {} who didn't finish with Gmail signed up with Outlook instead.",
+            c.outlook
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<table class="conv"><tr><th>Step</th><th>Reached</th><th>Rate</th><th>Dropped off</th></tr>
+{}{}{}{}</table>
+<p class="muted foot">Each invite counts once, 30 minutes after it first sees the guide. Approving access covers both Google's warning and its permissions screen; we can't see which one stopped someone.{outlook}</p>"#,
+        row(
+            "Saw the guide, continued to Google",
+            c.sent_to_google,
+            c.shown
+        ),
+        row("Approved access at Google", c.approved, c.sent_to_google),
+        row("Finished setup", c.signed_up, c.approved),
+        row("Overall: guide to finished setup", c.signed_up, c.shown),
     )
 }
 
@@ -2121,10 +2186,17 @@ pub(crate) mod tests {
             body_of(admin_overview(
                 Some(rows),
                 Some(&[]),
+                Some(&GmailStepCounts::default()),
                 Some(Banner::Stop("no")),
             ))
             .await,
-            body_of(admin_overview(None, Some(&[]), Some(Banner::Stop("no")))).await,
+            body_of(admin_overview(
+                None,
+                Some(&[]),
+                Some(&GmailStepCounts::default()),
+                Some(Banner::Stop("no")),
+            ))
+            .await,
             body_of(admin_users(Some(rows), all(), "", None)).await,
             body_of(admin_users(Some(rows), Filter::Waiting, "ada", None)).await,
             body_of(admin_users(
@@ -2166,6 +2238,7 @@ pub(crate) mod tests {
             document_of(admin_overview(
                 Some(&rows),
                 Some(&[]),
+                Some(&GmailStepCounts::default()),
                 Some(Banner::Stop("<b>nope</b>")),
             ))
             .await,
@@ -2318,7 +2391,13 @@ pub(crate) mod tests {
         ];
         let c = Counts::of(&rows);
         assert_eq!((c.waiting, c.approved, c.signed_up, c.active), (1, 3, 2, 1));
-        let html = document_of(admin_overview(Some(&rows), Some(&[]), None)).await;
+        let html = document_of(admin_overview(
+            Some(&rows),
+            Some(&[]),
+            Some(&GmailStepCounts::default()),
+            None,
+        ))
+        .await;
         assert!(html.contains("67% of approved"), "{html}");
         assert!(html.contains("50% of signed up"), "{html}");
         // The readouts open the lists they count.
@@ -2423,6 +2502,7 @@ pub(crate) mod tests {
             document_of(admin_overview(
                 None,
                 Some(&[]),
+                Some(&GmailStepCounts::default()),
                 Some(Banner::Stop("The store did not answer.")),
             ))
             .await,
@@ -2454,7 +2534,13 @@ pub(crate) mod tests {
             tenant_label: Some("c".into()),
             ..row(10, "c@example.com", true)
         });
-        let html = document_of(admin_overview(Some(&rows), Some(&[]), None)).await;
+        let html = document_of(admin_overview(
+            Some(&rows),
+            Some(&[]),
+            Some(&GmailStepCounts::default()),
+            None,
+        ))
+        .await;
         assert!(!html.contains("<button type=\"submit\">Approve"), "{html}");
         assert!(!html.contains("Send invite"), "{html}");
         assert!(!html.contains("action=\"/admin/approve\""), "{html}");
@@ -2474,7 +2560,13 @@ pub(crate) mod tests {
             "{html}"
         );
 
-        let calm = document_of(admin_overview(Some(&[]), Some(&[]), None)).await;
+        let calm = document_of(admin_overview(
+            Some(&[]),
+            Some(&[]),
+            Some(&GmailStepCounts::default()),
+            None,
+        ))
+        .await;
         assert!(calm.contains("Nothing needs you."), "{calm}");
         assert!(calm.contains("none yet"), "{calm}");
         assert!(calm.contains("Nothing has happened yet."), "{calm}");
@@ -2604,14 +2696,59 @@ pub(crate) mod tests {
         assert!(nobody.contains("Nobody has signed up yet"), "{nobody}");
     }
 
+    /// Each step is counted against the one before it, and the last row is the
+    /// whole way through.
+    #[tokio::test]
+    async fn the_overview_shows_where_gmail_signups_stop() {
+        let counts = GmailStepCounts {
+            shown: 10,
+            sent_to_google: 8,
+            approved: 4,
+            signed_up: 3,
+            outlook: 2,
+        };
+        let html = document_of(admin_overview(Some(&[]), Some(&[]), Some(&counts), None)).await;
+        for (reached, rate, left) in [
+            ("8 of 10", "80%", "2 (20%)"),
+            ("4 of 8", "50%", "4 (50%)"),
+            ("3 of 4", "75%", "1 (25%)"),
+            ("3 of 10", "30%", "7 (70%)"),
+        ] {
+            let cells = format!(
+                r#"<td class="when">{reached}</td><td class="when">{rate}</td><td class="when">{left}</td>"#
+            );
+            assert!(html.contains(&cells), "{cells}: {html}");
+        }
+        assert!(html.contains("2 who didn't finish with Gmail"), "{html}");
+
+        // Nothing yet, and no answer, are two different things to read.
+        let none = GmailStepCounts::default();
+        let html = document_of(admin_overview(Some(&[]), Some(&[]), Some(&none), None)).await;
+        assert!(html.contains("No Gmail signups to count yet"), "{html}");
+        let html = document_of(admin_overview(Some(&[]), Some(&[]), None, None)).await;
+        assert!(html.contains("until the store answers"), "{html}");
+    }
+
     /// The panel is on the overview, and a failed retention read costs that
     /// panel alone.
     #[tokio::test]
     async fn the_overview_carries_the_retention_panel() {
         let rows = [active_row(1, "ada@example.com", "ada")];
-        let html = document_of(admin_overview(Some(&rows), Some(&[]), None)).await;
+        let html = document_of(admin_overview(
+            Some(&rows),
+            Some(&[]),
+            Some(&GmailStepCounts::default()),
+            None,
+        ))
+        .await;
         assert!(html.contains("<h2>Retention</h2>"), "{html}");
-        let broken = document_of(admin_overview(Some(&rows), None, None)).await;
+        let broken = document_of(admin_overview(
+            Some(&rows),
+            None,
+            Some(&GmailStepCounts::default()),
+            None,
+        ))
+        .await;
         assert!(broken.contains("<h2>Retention</h2>"), "{broken}");
         assert!(
             broken.contains("Nothing to show until the store answers."),
@@ -2833,7 +2970,13 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn every_app_page_carries_the_way_out() {
         for html in [
-            document_of(admin_overview(Some(&[]), Some(&[]), None)).await,
+            document_of(admin_overview(
+                Some(&[]),
+                Some(&[]),
+                Some(&GmailStepCounts::default()),
+                None,
+            ))
+            .await,
             document_of(admin_users(Some(&[]), all(), "", None)).await,
             document_of(admin_features(&[], None, None, None, false, 6)).await,
             document_of(admin_person(&waiting(1, "a@example.com"), None, None)).await,
@@ -2882,7 +3025,12 @@ pub(crate) mod tests {
                 .to_string()
         };
         for app in [
-            csp(admin_overview(Some(&[]), Some(&[]), None)),
+            csp(admin_overview(
+                Some(&[]),
+                Some(&[]),
+                Some(&GmailStepCounts::default()),
+                None,
+            )),
             csp(admin_users(Some(&[]), all(), "", None)),
             csp(admin_person(&waiting(1, "a@example.com"), None, None)),
             csp(admin_features(&[], None, None, None, false, 6)),
@@ -2979,7 +3127,12 @@ pub(crate) mod tests {
             assert_eq!(html.matches("url(").count(), 1, "{html}");
         }
         for r in [
-            admin_overview(Some(&rows), Some(&[]), None),
+            admin_overview(
+                Some(&rows),
+                Some(&[]),
+                Some(&GmailStepCounts::default()),
+                None,
+            ),
             admin_person(&rows[0], None, None),
             admin_login(None),
         ] {

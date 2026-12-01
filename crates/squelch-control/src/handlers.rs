@@ -149,7 +149,7 @@ use crate::seal;
 use crate::sessions::{self, InsertError, Purpose, SessionKind};
 use crate::share;
 use crate::state::ControlState;
-use crate::store::StoreError;
+use crate::store::{GmailStep, StoreError};
 use crate::warden::WardenError;
 
 /// Ceiling on the signup form body. The largest legitimate one is two short
@@ -463,14 +463,14 @@ pub async fn signup(
     {
         found = find().await;
     }
-    match found {
-        Ok(Some(_)) => {}
+    let found_id = match found {
+        Ok(Some(id)) => id,
         Ok(None) => return reject(INVITE_REFUSED, shown),
         Err(e) => {
             tracing::error!(error = %e, "invite lookup failed");
             return reject("Something went wrong on our side. Please try again.", shown);
         }
-    }
+    };
 
     if let Some(label) = shown {
         // Two authorities on whether a typed label is free, and both are asked: this
@@ -508,6 +508,12 @@ pub async fn signup(
     // Everything that can be checked without holding anything has passed, so
     // nobody reads the steps only to be told their code is no good.
     if provider == Provider::Google && !warned {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_shown(found_id, chrono::Utc::now())
+                .await,
+        );
         return pages::google_warning(shown, &raw_invite);
     }
 
@@ -588,6 +594,15 @@ pub async fn signup(
         iat: chrono::Utc::now().timestamp(),
     };
     let cookie_value = cookie::sign(&config.cookie_key, &claim);
+
+    if provider == Provider::Google {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::SentToGoogle)
+                .await,
+        );
+    }
 
     // PRIVACY: the label and a count. Never the session id or the state.
     tracing::info!(label = %label, sessions = state.live_sessions(), "signup started");
@@ -1681,6 +1696,15 @@ pub async fn oauth_callback(
         }
     };
 
+    if provider == Provider::Google {
+        log_gmail_count(
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::Approved)
+                .await,
+        );
+    }
+
     // ---- from here on, the irreversible half ----
 
     let Some(signup_endpoints) = endpoints_for(&state, provider) else {
@@ -2214,6 +2238,16 @@ pub async fn oauth_callback(
             );
         }
     }
+
+    log_gmail_count(match provider {
+        Provider::Google => {
+            state
+                .store()
+                .record_gmail_step(invite_id, GmailStep::SignedUp)
+                .await
+        }
+        Provider::Microsoft => state.store().record_gmail_to_outlook(invite_id).await,
+    });
 
     tracing::info!(label = %label, "tenant provisioned");
     state.alert(alert::signup_provisioned(&label));
@@ -3497,6 +3531,14 @@ async fn release_invite(state: &ControlState, invite_id: i64, holder: &str) {
         // revoked it mid-signup. Nothing to undo, but worth a line.
         Ok(false) => tracing::warn!("the invite hold was already gone"),
         Err(e) => tracing::error!(error = %e, "releasing the invite hold failed"),
+    }
+}
+
+/// The Gmail step counts are for the admin page, so a write that failed is
+/// logged and never costs anybody their signup.
+fn log_gmail_count(result: Result<(), StoreError>) {
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "a gmail signup step was not counted");
     }
 }
 

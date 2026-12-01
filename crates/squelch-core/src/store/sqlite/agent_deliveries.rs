@@ -675,45 +675,41 @@ struct Cover {
     message: i64,
     /// The order number as the model wrote it.
     raw: String,
-    said: StoreMention,
 }
 
-/// What one mail calls its store, and when it did.
-struct StoreMention {
-    name: String,
-    at: DateTime<Utc>,
-}
-
-/// How far apart a package's mail and an order card's may be for the one to
-/// cover the other across senders. Room for a preorder; not for a store that
-/// changed platforms and reached an old order number again.
-const COVER_WINDOW: chrono::Duration = chrono::Duration::days(180);
-
-impl StoreMention {
-    /// ONE name per mail: the merchant the model read, or only without one
-    /// the sender's display name. Two stores that both send as "Customer
-    /// Service" are still two stores.
-    fn of(
-        merchant: Option<&str>,
-        from_name: Option<&str>,
-        at: DateTime<Utc>,
-    ) -> Option<StoreMention> {
-        use crate::triage::order_link::sanitize_merchant;
-        sanitize_merchant(merchant)
-            .or_else(|| sanitize_merchant(from_name))
-            .map(|name| StoreMention { name, at })
+/// Does any of an order row's own mail (`mail`) name `shop` in an order link?
+/// Only the row's OWN mail can say another sender is its store.
+fn vouches(
+    conn: &Connection,
+    account: AccountId,
+    mail: Option<&Vec<i64>>,
+    shop: &order_fallback::Shop,
+    cache: &mut HashMap<i64, BTreeSet<order_fallback::Shop>>,
+) -> Result<bool> {
+    for &message in mail.into_iter().flatten() {
+        if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(message) {
+            let (text, html): (String, String) = conn
+                .query_row(
+                    "SELECT coalesce(body,''),coalesce(body_html,'')
+                     FROM messages WHERE account_id=?1 AND id=?2",
+                    params![account, message],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .unwrap_or_default();
+            slot.insert(order_fallback::shop_links(&text, &html));
+        }
+        if cache[&message].contains(shop) {
+            return Ok(true);
+        }
     }
-
-    fn agrees(&self, other: &StoreMention) -> bool {
-        (self.at - other.at).abs() <= COVER_WINDOW
-            && order_fallback::same_store(&self.name, &other.name)
-    }
+    Ok(false)
 }
 
 /// Rebuild the rows keyed by `affected` from every retained decision, and
 /// with each order row the same order's row under every other sender scope:
-/// a tracked package can cover either ([`order_fallback::same_store`]), so a
-/// change to it must reach both.
+/// those rows can be one store's ([`order_fallback::shop_between`]), so a
+/// change to one must reach the others.
 fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -> Result<()> {
     use crate::triage::order_link::{
         sanitize_agent_item_name, sanitize_merchant, sanitize_order_refs,
@@ -764,7 +760,6 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
     let orders: BTreeSet<&str> = affected
         .iter()
         .filter_map(|key| order_fallback::order_of(key))
-        .filter(|order| order_fallback::distinctive(order))
         .collect();
     if !orders.is_empty() {
         for (_, decision, ctx, ..) in &decisions {
@@ -782,8 +777,9 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
     let mut proposals = Vec::new();
     // Order number -> the carded tracked records naming it, whoever sent them.
     let mut covers: HashMap<String, Vec<Cover>> = HashMap::new();
-    // Order row key -> what its own mail calls the store.
-    let mut card_names: HashMap<String, Vec<StoreMention>> = HashMap::new();
+    // Order row key -> the mail filed under it.
+    let mut card_mail: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut shops: HashMap<i64, BTreeSet<order_fallback::Shop>> = HashMap::new();
     // Order keys in `affected` -> (message, order number) of every tracked or
     // boxed record that names the order and makes a card of its own.
     let mut covered_by: HashMap<String, Vec<(i64, String)>> = HashMap::new();
@@ -856,33 +852,18 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
                             .entry(key.clone())
                             .or_default()
                             .push((message, raw.clone()));
-                        if let Some(order) = order_fallback::order_of(key)
-                            && order_fallback::distinctive(order)
-                            && let Some(said) = StoreMention::of(
-                                merchant.as_deref(),
-                                from_name.as_deref(),
-                                received,
-                            )
-                        {
+                        if let Some(order) = order_fallback::order_of(key) {
                             covers.entry(order.to_string()).or_default().push(Cover {
                                 key: key.clone(),
                                 message,
                                 raw: raw.clone(),
-                                said,
                             });
                         }
                     }
                 }
             }
             if by_order {
-                card_names
-                    .entry(number.clone())
-                    .or_default()
-                    .extend(StoreMention::of(
-                        merchant.as_deref(),
-                        from_name.as_deref(),
-                        received,
-                    ));
+                card_mail.entry(number.clone()).or_default().push(message);
             }
             if affected.contains(&number) {
                 // The store is the seller of a package its own mail tracks
@@ -931,6 +912,33 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
             }
         }
     }
+    // One order, no tracking number, mail from both the platform and the
+    // store: one row, the platform's. Each row's own mail must name the shop,
+    // so neither sender can take over the other's order.
+    let mut joined: HashMap<&str, &str> = HashMap::new();
+    for company in card_mail.keys() {
+        for platform in card_mail.keys() {
+            if order_fallback::is_platform_row(company)
+                || order_fallback::order_of(company) != order_fallback::order_of(platform)
+            {
+                continue;
+            }
+            if let Some(shop) = order_fallback::shop_between(company, platform)
+                && vouches(conn, account, card_mail.get(company), &shop, &mut shops)?
+                && vouches(conn, account, card_mail.get(platform), &shop, &mut shops)?
+            {
+                // Two shops on one domain with one order number: the first
+                // by key, so a rebuild always picks the same one.
+                let row = joined.entry(company).or_insert(platform);
+                *row = (*row).min(platform.as_str());
+            }
+        }
+    }
+    for proposal in &mut proposals {
+        if let Some(platform) = joined.get(proposal.info.tracking_number.as_str()) {
+            proposal.info.tracking_number = platform.to_string();
+        }
+    }
     for number in affected {
         let existing: Option<i64> = conn
             .query_row(
@@ -943,22 +951,21 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
         // same sender names its order, in mail that prints it: that package
         // is the order's card now, and two would be one purchase twice.
         //
-        // Between a store's platform address and a company domain, another
-        // sender's package counts too, when the order number is distinctive
-        // and mail of about the same time names one store: a shop whose
-        // platform confirms the order often ships it from its own domain.
-        // The names are the mails' own words: they say which store a mail
-        // claims, and authentication does not prove it is that store.
-        let names = card_names.get(number).map_or(&[][..], Vec::as_slice);
-        let elsewhere = order_fallback::order_of(number)
+        // A shop's platform address and its own domain are one store when the
+        // card's OWN mail names both in an order link (`shop_between`). The
+        // package's mail cannot say so: a stranger could write that link.
+        let mut elsewhere = Vec::new();
+        for cover in order_fallback::order_of(number)
             .and_then(|order| covers.get(order))
             .into_iter()
             .flatten()
-            .filter(|c| {
-                order_fallback::platform_and_store(&c.key, number)
-                    && names.iter().any(|name| name.agrees(&c.said))
-            })
-            .map(|c| (c.message, &c.raw));
+        {
+            if let Some(shop) = order_fallback::shop_between(&cover.key, number)
+                && vouches(conn, account, card_mail.get(number), &shop, &mut shops)?
+            {
+                elsewhere.push((cover.message, &cover.raw));
+            }
+        }
         let same_sender = covered_by
             .get(number)
             .into_iter()
@@ -2920,132 +2927,100 @@ mod tests {
         );
     }
 
-    /// TWO SENDERS, ONE STORE. The store's platform confirms the order and the
-    /// store ships it from its own domain, under a shorter name. The tracked
-    /// package is the order's card in whichever order the mail is decided, and
-    /// the order comes back when the package's record is retracted.
-    #[test]
-    fn a_platforms_order_card_steps_aside_for_the_stores_own_package() {
-        const NUMBER: &str = "1Z999AA10123456784";
-        const ORDER_ROW: &str = "order:store+111111@t.shopifyemail.com:AC26000017";
-        let ordered = trackless("ordered", None, "Headset", &["AC26000017"]);
-        let shipped = named(
-            NUMBER,
-            "shipped",
-            Some("Headset"),
-            Some("Acme"),
-            &["AC26000017"],
-        );
-        for confirmation_first in [true, false] {
-            let store = fixture();
-            add_store_mail(
-                &store,
-                20,
-                "store+111111@t.shopifyemail.com",
-                "Acme Systems",
-                "Order AC26000017 confirmed",
-                3,
-            );
-            add_store_mail(
-                &store,
-                21,
-                "webstore@acme.example.com",
-                "Webstore",
-                "A shipment from order AC26000017 is on the way",
-                1,
-            );
-            let mut steps = [(20, &ordered), (21, &shipped)];
-            if !confirmation_first {
-                steps.reverse();
-            }
-            for (id, decision) in steps {
-                write(&store, id, None, decision);
-            }
-            let numbers = |store: &SqliteStore| -> Vec<String> {
-                rail(store).into_iter().map(|r| r.tracking_number).collect()
-            };
-            assert_eq!(numbers(&store), [NUMBER], "{confirmation_first}");
-            write(&store, 21, Some(&shipped), &MessageDecision::default());
-            assert_eq!(numbers(&store), [ORDER_ROW], "retracted");
-        }
+    const SHOPIFY: &str = "store+111111@t.shopifyemail.com";
+    const OWN_DOMAIN: &str = "webstore@shop.example.com";
+    const UPS: &str = "1Z999AA10123456784";
+
+    /// The order link a shop's mail carries.
+    fn shop_link(domain: &str, id: &str) -> String {
+        format!("( https://{domain}/{id}/orders/00112233445566778899aabbccddeeff/authenticate )")
     }
 
-    /// What does NOT carry across senders, each case one step from the
-    /// control, whichever mail is decided first and after a full rebuild.
+    fn stored(store: &SqliteStore) -> Vec<String> {
+        let conn = store.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT tracking_number FROM shipments ORDER BY 1")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    }
+
+    /// TWO SENDERS, ONE STORE. A package covers an order card of the other
+    /// sender only when the CARD's own mail names the shop and the domain,
+    /// each case one step from a control, whichever mail is decided first and
+    /// after a full rebuild. Retracting the package brings the card back. The
+    /// names and the order number prove nothing: a four-digit order works
+    /// when the link is there, and one name does not when it is not.
     #[test]
-    fn another_senders_package_must_be_the_platforms_store_and_order() {
-        const SHOPIFY: &str = "store+111111@t.shopifyemail.com";
+    fn only_a_cards_own_mail_lets_another_sender_cover_it() {
         struct Case {
             what: &'static str,
-            /// The order card's sender, display name and merchant.
-            card: (&'static str, &'static str, Option<&'static str>),
-            /// The package's.
-            package: (&'static str, &'static str, Option<&'static str>),
-            order: &'static str,
+            card: &'static str,
+            link: String,
+            package: &'static str,
+            /// What the package's mail links to.
+            package_link: String,
             printed: &'static str,
             auth: bool,
-            /// Age of the order mail. The package's is an hour old.
-            age_h: i64,
-            cards: i64,
+            covers: bool,
         }
         let control = || Case {
-            what: "the control",
-            card: (SHOPIFY, "Acme Systems", None),
-            package: ("webstore@acme.example.com", "Webstore", Some("Acme")),
-            order: "AC26000017",
-            printed: "AC26000017",
+            what: "the platform confirms, the store ships",
+            card: SHOPIFY,
+            link: shop_link("example.com", "111111"),
+            package: OWN_DOMAIN,
+            package_link: String::new(),
+            printed: "1001",
             auth: true,
-            age_h: 3,
-            cards: 1,
+            covers: true,
         };
-        let not = |what, change: fn(&mut Case)| {
+        let case = |what, covers, change: fn(&mut Case)| {
             let mut case = control();
-            (case.what, case.cards) = (what, 2);
+            (case.what, case.covers) = (what, covers);
             change(&mut case);
             case
         };
         let cases = [
             control(),
-            not("another store", |c| c.package.2 = Some("Blue Audio")),
-            not("a short order", |c| (c.order, c.printed) = ("1001", "1001")),
-            not("not printed", |c| c.printed = "AC260000179"),
-            not("unauthenticated", |c| c.auth = false),
-            not("freemail", |c| c.package.0 = "acme@gmail.com"),
-            not("another shop", |c| {
-                c.package.0 = "store+222222@t.shopifyemail.com"
+            case("the store confirms, the platform ships", true, |c| {
+                (c.card, c.package) = (OWN_DOMAIN, SHOPIFY)
             }),
-            not("two companies", |c| c.card.0 = "orders@acme.example.net"),
-            not("a shared sender name, two merchants", |c| {
-                c.card = (SHOPIFY, "Customer Service", Some("Blue Audio"));
-                c.package.1 = "Customer Service";
+            case("no link", false, |c| c.link.clear()),
+            case("a stranger's mail links to itself", false, |c| {
+                c.package = "acme@stranger.example.net";
+                c.package_link = shop_link("example.net", "111111");
             }),
-            not("a reused number", |c| c.age_h = 24 * 300),
+            case("only the package's mail has the link", false, |c| {
+                c.link.clear();
+                c.package_link = shop_link("example.com", "111111");
+            }),
+            case("another shop's link", false, |c| {
+                c.link = shop_link("example.com", "222222")
+            }),
+            case("another shop", false, |c| {
+                c.package = "store+222222@t.shopifyemail.com"
+            }),
+            case("freemail", false, |c| c.package = "acme@gmail.com"),
+            case("not printed", false, |c| c.printed = "10019"),
+            case("unauthenticated", false, |c| c.auth = false),
         ];
         for case in cases {
             for package_first in [false, true] {
+                let what = format!("{}, package first: {package_first}", case.what);
                 let store = fixture();
-                let (from, name, merchant) = case.card;
-                let body = format!("Order {} confirmed", case.order);
-                add_store_mail(&store, 20, from, name, &body, case.age_h);
-                let mut ordered = trackless("ordered", None, "Headset", &[case.order]);
-                if let RecordProposal::Delivery { merchant: m, .. } = &mut ordered.records[0] {
-                    *m = merchant.map(str::to_string);
-                }
-                let (from, name, merchant) = case.package;
-                let body = format!("Order {} shipped", case.printed);
-                add_store_mail(&store, 21, from, name, &body, 1);
+                let body = format!("Order 1001 confirmed {}", case.link);
+                add_store_mail(&store, 20, case.card, "Acme", &body, 3);
+                let body = format!("Order {} shipped {}", case.printed, case.package_link);
+                add_store_mail(&store, 21, case.package, "Acme", &body, 1);
                 store
                     .lock()
                     .unwrap()
                     .execute("UPDATE messages SET auth_pass=?1 WHERE id=21", [case.auth])
                     .unwrap();
-                let shipped = named(
-                    "1Z999AA10123456784",
-                    "shipped",
-                    Some("Headset"),
-                    merchant,
-                    &[case.order],
-                );
+                let ordered = trackless("ordered", None, "Headset", &["1001"]);
+                let shipped = named(UPS, "shipped", Some("Headset"), Some("Acme"), &["1001"]);
                 let mut steps = [(20, &ordered), (21, &shipped)];
                 if package_first {
                     steps.reverse();
@@ -3053,18 +3028,58 @@ mod tests {
                 for (id, decision) in steps {
                     write(&store, id, None, decision);
                 }
-                // Counted as stored: the listing hides an old order.
-                let rows = || -> i64 {
-                    store
+                let rows = if case.covers { 1 } else { 2 };
+                assert_eq!(stored(&store).len(), rows, "{what}");
+                project_order_fallbacks(&store.lock().unwrap(), 1).unwrap();
+                assert_eq!(stored(&store).len(), rows, "{what}, rebuilt");
+                write(&store, 21, Some(&shipped), &MessageDecision::default());
+                let left = stored(&store);
+                assert_eq!(left.len(), 1, "{what}, retracted");
+                assert!(order_fallback::is_key(&left[0]), "{what}: {left:?}");
+            }
+        }
+    }
+
+    /// NEITHER MAIL HAS A TRACKING NUMBER. The platform's confirmation and
+    /// the store's own "delivered" are one row when each names the shop, and
+    /// two when either does not. Retracting one leaves the other's row.
+    #[test]
+    fn trackless_mail_of_a_platform_and_its_store_is_one_row() {
+        let link = shop_link("example.com", "111111");
+        let platform = format!("order:{SHOPIFY}:1001");
+        for (platform_link, store_link, rows) in [
+            (link.as_str(), link.as_str(), 1),
+            ("", link.as_str(), 2),
+            (link.as_str(), "", 2),
+        ] {
+            for store_first in [false, true] {
+                let store = fixture();
+                let body = format!("Order 1001 confirmed {platform_link}");
+                add_store_mail(&store, 20, SHOPIFY, "Acme", &body, 3);
+                let body = format!("Order 1001 delivered {store_link}");
+                add_store_mail(&store, 21, OWN_DOMAIN, "Acme", &body, 1);
+                let ordered = trackless("ordered", None, "Headset", &["1001"]);
+                let delivered = trackless("delivered", None, "Headset", &["1001"]);
+                let mut steps = [(20, &ordered), (21, &delivered)];
+                if store_first {
+                    steps.reverse();
+                }
+                for (id, decision) in steps {
+                    write(&store, id, None, decision);
+                }
+                let found = stored(&store);
+                assert_eq!(found.len(), rows, "{found:?}, store first: {store_first}");
+                if rows == 1 {
+                    assert_eq!(found, [platform.clone()]);
+                    let status: String = store
                         .lock()
                         .unwrap()
-                        .query_row("SELECT COUNT(*) FROM shipments", [], |r| r.get(0))
-                        .unwrap()
-                };
-                let what = case.what;
-                assert_eq!(rows(), case.cards, "{what}, package first: {package_first}");
-                project_order_fallbacks(&store.lock().unwrap(), 1).unwrap();
-                assert_eq!(rows(), case.cards, "{what}, rebuilt");
+                        .query_row("SELECT status FROM shipments", [], |r| r.get(0))
+                        .unwrap();
+                    assert_eq!(status, "delivered", "the newer mail's");
+                    write(&store, 20, Some(&ordered), &MessageDecision::default());
+                    assert_eq!(stored(&store), ["order:example.com:1001"]);
+                }
             }
         }
     }
@@ -3084,7 +3099,10 @@ mod tests {
             20,
             "store+111111@t.shopifyemail.com",
             "Acme Systems",
-            "Order AC26000017 confirmed",
+            &format!(
+                "Order AC26000017 confirmed {}",
+                shop_link("example.com", "111111")
+            ),
             3,
         );
         add_store_mail(

@@ -22,6 +22,7 @@
 //! the smallest key, so the same set of numbers always picks the same order.
 use crate::triage::text::rx;
 use regex::Regex;
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 /// The prefix every order key carries in `shipments.tracking_number`. Like the
@@ -62,55 +63,78 @@ pub fn order_of(row_key: &str) -> Option<&str> {
         .map(|(_, order)| order)
 }
 
-/// May a package from one of these two rows' senders cover the other's order?
-/// Only between a store's address on a platform ([`RELAY_DOMAINS`]) and a
-/// domain of one organisation: the platform confirms, the store ships, or the
-/// reverse. Two companies' domains never mix, two shops on a platform never
-/// mix, and a freemail or other shared-domain address (a full address that is
-/// not a platform's) joins nothing, whatever name it sends under.
-pub fn platform_and_store(a: &str, b: &str) -> bool {
+/// One shop on a platform and the domain it sells from: what an order link
+/// `https://<domain>/<shop id>/orders/<token>` says.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Shop {
+    /// The link host's organisation domain, as in a sender scope.
+    pub domain: String,
+    /// The platform's id for the shop, as in `store+<id>@t.shopifyemail.com`.
+    pub id: String,
+}
+
+/// The shop two order rows would have to share for their senders to be one
+/// store: one row's scope is a shop's platform address, the other's a company
+/// domain. Only the question; a mail's [`shop_links`] answer it. `None` for
+/// two companies, two shops, and any other full-address scope (freemail).
+pub fn shop_between(a: &str, b: &str) -> Option<Shop> {
     let scope = |row_key: &str| {
-        row_key
-            .strip_prefix(KEY_PREFIX)
-            .and_then(|rest| rest.rsplit_once(':'))
-            .map(|(scope, _)| scope.to_string())
+        let (scope, _) = row_key.strip_prefix(KEY_PREFIX)?.rsplit_once(':')?;
+        Some(scope.to_string())
     };
-    let platform = |scope: &str| {
-        scope.rsplit_once('@').is_some_and(|(_, domain)| {
-            RELAY_DOMAINS
-                .iter()
-                .any(|relay| domain == *relay || domain.ends_with(&format!(".{relay}")))
+    let shop_id = |scope: &str| {
+        let (local, domain) = scope.rsplit_once('@')?;
+        let relay = RELAY_DOMAINS
+            .iter()
+            .any(|relay| domain == *relay || domain.ends_with(&format!(".{relay}")));
+        let id = local.strip_prefix("store+")?;
+        (relay && is_shop_id(id)).then(|| id.to_string())
+    };
+    let (a, b) = (scope(a)?, scope(b)?);
+    let shop = |platform: &str, company: &str| {
+        (!company.contains('@')).then_some(())?;
+        Some(Shop {
+            domain: company.to_string(),
+            id: shop_id(platform)?,
         })
     };
-    let (Some(a), Some(b)) = (scope(a), scope(b)) else {
-        return false;
-    };
-    (platform(&a) && !b.contains('@')) || (platform(&b) && !a.contains('@'))
+    shop(&a, &b).or_else(|| shop(&b, &a))
 }
 
-/// Is this order key long enough to be looked for in ANOTHER sender's mail?
-/// A store that numbers its orders from 1000 shares its four-digit numbers
-/// with every other one, so those stay with the sender that printed them.
-pub fn distinctive(order_key: &str) -> bool {
-    usable(order_key) && order_key.chars().count() >= 5
+/// Is this row key's scope a shop's address on a platform?
+pub fn is_platform_row(row_key: &str) -> bool {
+    row_key
+        .strip_prefix(KEY_PREFIX)
+        .is_some_and(|rest| rest.contains('@'))
 }
 
-/// Do two store names name one store? They are equal as merchant keys, or one
-/// is the other's leading words: "Acme" and "Acme Systems", never "Acme" and
-/// "Acmeville". Only ever asked about two mails that print one
-/// [`distinctive`] order number; a name alone never joins anything.
-pub fn same_store(a: &str, b: &str) -> bool {
-    use super::order_link::merchant_key;
-    let (x, y) = (merchant_key(a), merchant_key(b));
-    if x.is_empty() || y.is_empty() {
-        return false;
-    }
-    if x == y {
-        return true;
-    }
-    let (a, b): (Vec<_>, Vec<_>) = (chunks(a).collect(), chunks(b).collect());
-    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    short.iter().map(|w| w.chars().count()).sum::<usize>() >= 4 && long.starts_with(&short)
+fn is_shop_id(id: &str) -> bool {
+    (5..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The shops a mail's order links name. Proof only about the mail's own
+/// sender: whoever wrote the mail chose its links, so a stranger's mail can
+/// name any shop, but cannot put a link into an order's own mail.
+pub fn shop_links(text: &str, html: &str) -> BTreeSet<Shop> {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| rx(r#"https://[^\s"'<>()\[\]]+"#));
+    [text, html]
+        .into_iter()
+        .flat_map(|part| link.find_iter(part))
+        .filter_map(|m| {
+            let url = url::Url::parse(m.as_str()).ok()?;
+            let mut path = url.path_segments()?;
+            let (id, orders, token) = (path.next()?, path.next()?, path.next()?);
+            let token_ok = token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit());
+            if !is_shop_id(id) || orders != "orders" || !token_ok {
+                return None;
+            }
+            Some(Shop {
+                domain: super::ghost::organisation_domain(url.host_str()?)?,
+                id: id.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// Can this order key identify an order? Four characters at least, one of
@@ -191,43 +215,60 @@ mod tests {
     }
 
     #[test]
-    fn only_a_platform_address_and_a_company_domain_mix() {
-        let of = |scope: &str| key(scope, "AC26000017");
+    fn only_a_shops_address_and_a_company_domain_can_be_one_store() {
+        let of = |scope: &str| key(scope, "1001");
         let shop = of("store+111111@t.shopifyemail.com");
-        assert!(platform_and_store(&shop, &of("example.com")));
-        assert!(platform_and_store(&of("example.com"), &shop));
+        let acme = Some(Shop {
+            domain: "example.com".into(),
+            id: "111111".into(),
+        });
+        assert_eq!(shop_between(&shop, &of("example.com")), acme);
+        assert_eq!(shop_between(&of("example.com"), &shop), acme);
         for (a, b) in [
             (of("example.com"), of("example.net")),
             (shop.clone(), of("store+222222@t.shopifyemail.com")),
             (shop.clone(), of("acme@gmail.com")),
-            (of("a@notshopifyemail.com"), of("example.com")),
+            (of("store+111111@notshopifyemail.com"), of("example.com")),
+            (of("news@t.shopifyemail.com"), of("example.com")),
             (shop.clone(), "1Z999AA10123456784".to_string()),
         ] {
-            assert!(!platform_and_store(&a, &b), "{a} {b}");
-            assert!(!platform_and_store(&b, &a), "{b} {a}");
+            assert_eq!(shop_between(&a, &b), None, "{a} {b}");
+            assert_eq!(shop_between(&b, &a), None, "{b} {a}");
         }
     }
 
     #[test]
-    fn one_store_by_its_leading_words() {
-        assert!(same_store("Acme", "Acme Systems"));
-        assert!(same_store("ACME SYSTEMS", "acme"));
-        assert!(same_store("Acme-Systems", "AcmeSystems"));
-        assert!(!same_store("Acme", "Acmeville"), "not inside a word");
-        assert!(
-            !same_store("Systems", "Acme Systems"),
-            "not a trailing word"
+    fn an_order_link_names_the_shop_and_its_domain() {
+        const TOKEN: &str = "00112233445566778899aabbccddeeff";
+        let found = |text: &str, html: &str| -> Vec<(String, String)> {
+            shop_links(text, html)
+                .into_iter()
+                .map(|s| (s.domain, s.id))
+                .collect()
+        };
+        let link = format!("https://shop.example.com/111111/orders/{TOKEN}/authenticate?key=x");
+        let one = [("example.com".to_string(), "111111".to_string())];
+        assert_eq!(found(&format!("View your order ( {link} )"), ""), one);
+        assert_eq!(found("", &format!("<a href=\"{link}\">View</a>")), one);
+        for not in [
+            format!("http://example.com/111111/orders/{TOKEN}"),
+            format!("https://example.com/shop/orders/{TOKEN}"),
+            format!("https://example.com/111111/pages/{TOKEN}"),
+            "https://example.com/111111/orders/1001".to_string(),
+            format!("https://example.com/x/111111/orders/{TOKEN}"),
+            format!("https://click.example.net/?u=https://example.com/111111/orders/{TOKEN}"),
+            format!("example.com/111111/orders/{TOKEN}"),
+        ] {
+            assert!(found(&not, "").is_empty(), "{not}");
+        }
+        assert_eq!(
+            found(
+                &format!("https://example.com@evil.example.net/111111/orders/{TOKEN}"),
+                ""
+            ),
+            [("example.net".to_string(), "111111".to_string())],
+            "the host, not the user name before it"
         );
-        assert!(!same_store("Acme Audio", "Acme Systems"));
-        assert!(!same_store("The", "The Pillow Shop"), "too short to say");
-        assert!(!same_store("", "Acme") && !same_store("!", "?"));
-    }
-
-    #[test]
-    fn a_four_digit_order_is_not_distinctive() {
-        assert!(!distinctive("1001"));
-        assert!(distinctive("50019"));
-        assert!(!distinctive("ORDER"));
     }
 
     #[test]

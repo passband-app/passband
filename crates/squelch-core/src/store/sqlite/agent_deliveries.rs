@@ -958,7 +958,14 @@ fn rebuild(conn: &Connection, account: AccountId, affected: &BTreeSet<String>) -
                     && vouches(conn, account, card_mail.get(company), &shop, &mut shops)?
                     && vouches(conn, account, card_mail.get(platform), &shop, &mut shops)?
                 {
-                    joined.insert(company.to_string(), platform.to_string());
+                    // A shop can mail from two platform addresses: always
+                    // the smaller key, so every rebuild picks the same row.
+                    let row = joined
+                        .entry(company.to_string())
+                        .or_insert_with(|| platform.to_string());
+                    if platform < row.as_str() {
+                        *row = platform.to_string();
+                    }
                 }
             }
         }
@@ -3259,6 +3266,40 @@ mod tests {
                 &named(UPS, "shipped", None, None, &["1001"]),
             );
             assert_eq!(stored(&store), [UPS], "covered by {from}");
+        }
+    }
+
+    /// One shop, two platform addresses: the store's mail always joins the
+    /// same one's row.
+    #[test]
+    fn a_join_picks_the_same_platform_row_every_time() {
+        const OTHER: &str = "store+111111@shopifyemail.com";
+        let link = shop_link("example.com", "111111");
+        let store = fixture();
+        for (id, from, status) in [
+            (20, SHOPIFY, "ordered"),
+            (21, OTHER, "ordered"),
+            (22, OWN_DOMAIN, "delivered"),
+        ] {
+            let body = format!("Order 1001 {link}");
+            add_store_mail(&store, id, from, "Acme", &body, 30 - id);
+            let record = trackless(status, None, "Headset", &["1001"]);
+            write(&store, id, None, &record);
+        }
+        // Each rebuild hashes its rows in a new order.
+        for _ in 0..20 {
+            project_order_fallbacks(&store.lock().unwrap(), 1).unwrap();
+            // As stored: the listing folds both platform rows into one card.
+            let delivered: String = store
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT group_concat(tracking_number) FROM shipments WHERE status='delivered'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(delivered, format!("order:{OTHER}:1001"));
         }
     }
 

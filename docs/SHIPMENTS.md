@@ -587,7 +587,10 @@ comes after a package covers its order (a "Delivered") updates nothing, because
 it may be about another box of the order; an order card that comes back after
 being covered or joined has lost its cleared state. Vouching trusts the link's
 whole organisation domain, and reads every link in the row's mail, including
-text a customer or a quoted message put there.
+text a customer or a quoted message put there. A company's package mail with
+no order link covers every vouching card with its order number, even two
+shops' on one domain. A join reads only the cleared state, so a row hidden
+for silence counts as visible and can bring a cleared order back once.
 
 Backfill: `migrate::project_order_fallbacks`,
 marker `order_fallbacks_projected_v2` (`_v2` reran it for the cross-scope

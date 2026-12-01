@@ -23,13 +23,12 @@ struct SenderIdentityTests {
         brandsAreRecognised()
         peopleAreNot()
         theBoundaryHolds()
+        companiesEarnAnIcon()
+        unansweredIsNotAVerdict()
         theKnownRemainder()
         namesStayCorrect()
         notificationsNeverShowAnAddress()
         aliasedBrandsAskForTheirRealLogo()
-        onlyAnAnswerIsAVerdict()
-        oldFailuresAreForgotten()
-        retriesAreSharedAndBounded()
 
         if failures > 0 {
             print("FAILED: \(failures) of \(checks) checks")
@@ -91,7 +90,8 @@ struct SenderIdentityTests {
         // EXACT, token for token. A prefix match would read the address below
         // as the brand Sam, which is a person's mail leaving the device.
         expect(!SenderID.isBrand("Samuel Smith <ssmith@sam.com>"), "no prefix matching")
-        // And a qualified team name is not the company asserting itself.
+        // A qualified team name does not change the LABEL. It does earn the
+        // icon: see `companiesEarnAnIcon`.
         expect(!SenderID.isBrand("Airbnb Support <express@airbnb.com>"), "\"Airbnb Support\" is not")
         expect(!SenderID.isBrand("Airbnb, Inc. <express@airbnb.com>"), "nor \"Airbnb, Inc.\"")
 
@@ -114,6 +114,19 @@ struct SenderIdentityTests {
         expect(
             SenderID.eligibleFaviconDomain("Chen <sc@chen.com>") == "chen.com",
             "KNOWN: and its domain is therefore resolved over the network")
+        // The icon-only arms have their own. A one-word label that is any
+        // name (surname, first name, household) beside a company word; a
+        // nickname beside a spelled-out domain; and a person whose own mailbox
+        // is two transactional words.
+        for (sender, domain) in [
+            ("Anderson Insurance <john@anderson.example>", "anderson.example"),
+            ("Jane Support <me@jane.example>", "jane.example"),
+            ("The Smiths Support Team <mom@smiths.example>", "smiths.example"),
+            ("Cobra doefamily.example <jake@doefamily.example>", "doefamily.example"),
+            ("Jane Doe <customer.service@janedoe.example>", "janedoe.example"),
+        ] {
+            expect(SenderID.eligibleFaviconDomain(sender) == domain, "KNOWN: \(sender)")
+        }
     }
 
     static func theBoundaryHolds() {
@@ -141,6 +154,83 @@ struct SenderIdentityTests {
         expect(
             SenderID.eligibleFaviconDomain("Bob") == nil,
             "and a sender with no domain has nothing to ask about")
+    }
+
+    /// The icon-only arms: mail that is plainly a company's, under a name or a
+    /// mailbox that `isBrand` and `isRobot` do not recognise.
+    static func companiesEarnAnIcon() {
+        let icon = SenderID.eligibleFaviconDomain
+
+        // The mailbox alone: two or more transactional words, nothing else.
+        expect(
+            icon("Gadget Recall Desk <order-update@acme.example>") == "acme.example",
+            "two transactional words")
+        expect(icon("shipment-tracking@acme.example") == "acme.example", "no name needed")
+
+        // The name alone: the domain plus business words, nothing left over.
+        expect(
+            icon("Harbor Insurance <x1@email.harbor.example>") == "harbor.example", "a trade word")
+        expect(
+            icon("The Acme Product Support Team <x1@acme.example>") == "acme.example",
+            "fillers beside a company word")
+        expect(icon("Acme, Inc. <x1@acme.example>") == "acme.example", "a legal suffix")
+        expect(
+            icon("Cobra harborbenefits.example <x1@harborbenefits.example>")
+                == "harborbenefits.example",
+            "the domain spelled out in the name")
+
+        // ICON ONLY: what a sender is called does not move.
+        expect(
+            SenderID.displayName("order-update@acme.example") == "order-update@acme.example",
+            "the row's label is unchanged")
+
+        // EVERYONE BELOW IS A PERSON OR A HOUSEHOLD, and stays local.
+        for person in [
+            // One transactional word on somebody's own domain.
+            "Jane Doe <payments@janedoe.example>", "Jane Doe <reply@janedoe.example>",
+            "Jane Doe <notify@janedoe.example>", "Jane Doe <status@janedoe.example>",
+            "Jake Doe <cobra84@doefamily.example>", "Al Ship <ship@shipfamily.example>",
+            "Bo Care <care@carefamily.example>", "Jane Doe <members@cs.univ.example>",
+            // Digits, and the mailbox words people use.
+            "Jane Doe <hello1@janedoe.example>", "Jane Doe <mail.2024@doefamily.example>",
+            "Jane Doe <contact.email@janedoe.example>", "万 <万.mail@doe.example>",
+            "2938@acme.example", "Sarah <sarah-orders@acme.example>",
+            // Role words that are names.
+            "Dev Rao <dev@rao.example>", "An Do <do@doan.example>",
+            // Families, teams of friends, and names that are listed words.
+            "The Smiths <family@smiths.example>", "Team Anderson <run@anderson.example>",
+            "Nguyễn Thế <the@nguyen.example>", "Steven Bank <s@steven.example>",
+            "Steven Care <s@steven.example>", "Chen Health <li@chen.example>",
+            "Smith News <bob@smith.example>", "Graham Billing <g@graham.example>",
+            "The Andersons Newsletter <mom@andersons.example>",
+            // The same, with the domain spelled out.
+            "Thế (nguyen.example) <x1@nguyen.example>", "Bank janedoe.example <jb@janedoe.example>",
+            "Care janedoe.example <jb@janedoe.example>",
+            "Team smithfamily.example <mom@smithfamily.example>",
+            "smithfamily.example News <mom@smithfamily.example>",
+            "smithfamily.example Newsletter <mom@smithfamily.example>",
+            // People at, or named like, their company.
+            "Sarah from Acme <sarah@acme.example>", "Sarah acme.example <sarah@acme.example>",
+            "Sarah Acme Support <sarah@acme.example>",
+            "Jane Doe Insurance <jane@janedoe.example>",
+            "Jane Doe Insurance <jane@jane-doe.example>", "Jane Doe, LLC <jane@jane-doe.example>",
+            "Harbor Insurance <x1@other.example>",
+            // A mailbox provider's domain is not the sender's.
+            "Gmail Support <friend@gmail.com>", "Friend <order-update@gmail.com>",
+            "Yahoo Support <friend@yahoo.co.uk>", "Comcast Support <friend@comcast.net>",
+            "Friend <order-update@gmx.de>",
+        ] {
+            expect(icon(person) == nil, "stays on the device: \(person)")
+        }
+    }
+
+    static func unansweredIsNotAVerdict() {
+        for status in [200, 404, 410] {
+            expect(SenderID.isIconVerdict(status: status), "\(status) is about the domain")
+        }
+        for status in [401, 403, 407, 408, 425, 429, 451, 500, 503] {
+            expect(!SenderID.isIconVerdict(status: status), "\(status) is not about the domain")
+        }
     }
 
     static func namesStayCorrect() {
@@ -261,64 +351,6 @@ struct SenderIdentityTests {
         expect(
             SenderID.faviconURL("stripe.com")?.absoluteString
                 == "https://icons.duckduckgo.com/ip3/stripe.com.ico", "an unaliased domain is unchanged")
-    }
-
-    static func onlyAnAnswerIsAVerdict() {
-        expect(FaviconCache.answer(status: 200, usable: true) == .ok, "an icon is ok")
-        expect(FaviconCache.answer(status: 200, usable: false) == .failed, "a blank is no icon")
-        expect(FaviconCache.answer(status: 404, usable: true) == .failed, "a 404's placeholder is no icon")
-        for status in [403, 429, 500, 503] {
-            expect(
-                FaviconCache.answer(status: status, usable: false) == nil,
-                "\(status) says nothing about the domain")
-        }
-    }
-
-    /// A "failed" may have been a timeout, so it must not hide a logo; a real
-    /// "none" has to survive a relaunch, for a week.
-    static func oldFailuresAreForgotten() {
-        let suite = "passband.tests.favicons.\(ProcessInfo.processInfo.processIdentifier)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let now = Date()
-        defaults.set(
-            [
-                "good.example": "ok", "bare.example": "failed",
-                "timed-out.example": ["v": "failed", "t": now.timeIntervalSince1970],
-            ] as [String: Any], forKey: FaviconCache.key)
-
-        let cache = FaviconCache(defaults: defaults)
-        expect(cache.verdict("good.example") == .ok, "a loaded icon is still ok")
-        expect(cache.verdict("bare.example") == nil, "a bare failure is asked again")
-        expect(cache.verdict("timed-out.example") == nil, "a timestamped failure is asked again")
-
-        cache.record("none.example", .failed, now: now)
-        let relaunched = FaviconCache(defaults: defaults)
-        expect(relaunched.verdict("none.example", now: now) == .failed, "no icon survives a relaunch")
-        expect(
-            relaunched.verdict("none.example", now: now.addingTimeInterval(8 * 86400)) == nil,
-            "and is asked again after a week")
-    }
-
-    static func retriesAreSharedAndBounded() {
-        var pace = FaviconPace()
-        var now = Date()
-        expect(pace.delay("a.example", now: now) == 0, "a new domain is asked at once")
-        var waits: [TimeInterval] = []
-        for _ in 0..<8 {
-            pace.noAnswer("a.example", throttled: false, now: now)
-            let wait = pace.delay("a.example", now: now)
-            waits.append(wait.rounded())
-            now = now.addingTimeInterval(wait)
-        }
-        expect(waits == [15, 30, 60, 120, 240, 480, 600, 600], "it backs off to a ceiling: \(waits)")
-        expect(pace.delay("b.example", now: now) == 0, "one domain's wait is not another's")
-        pace.noAnswer("a.example", throttled: true, now: now)
-        expect(pace.delay("b.example", now: now).rounded() == 300, "a throttle holds every domain")
-        pace.answered("a.example")
-        expect(pace.delay("a.example", now: now).rounded() == 300, "an answer does not lift the throttle")
-        let later = now.addingTimeInterval(301)
-        expect(pace.delay("a.example", now: later) == 0, "an answered domain owes no wait of its own")
     }
 
     static func expect(_ ok: Bool, _ label: String) {

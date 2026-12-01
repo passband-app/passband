@@ -92,7 +92,7 @@ enum NotificationIcon {
     /// privacy rule rather than an optimisation.
     ///
     /// The same fetch the sitrep rows make, memoized per domain per launch and
-    /// with a failure remembered for a week, so a brand already on screen costs
+    /// with a "no icon" answer remembered for a week, so a brand already on screen costs
     /// nothing and a logo-less domain is not re-asked per email.
     static func warm(_ sender: String) {
         guard let domain = SenderCache.resolved(sender).faviconDomain,

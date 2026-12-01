@@ -139,7 +139,7 @@ struct ProductGuideTests {
     /// field, the model decides who it is about, and n on the Rules page is
     /// the same card.
     static func tTeachesPassband() {
-        let inbox = ShortcutCatalog.groups.first { $0.title == "Sitrep & inbox" }
+        let inbox = ShortcutCatalog.groups.first { $0.title == "Home & inbox" }
         expect(
             inbox?.items.first { $0.desc == "teach Passband" }?.keys == ["t"],
             "the table says t teaches Passband")
@@ -172,7 +172,7 @@ struct ProductGuideTests {
         expect(on.contains { $0.title == "Calendar" }, "the Calendar group while it is offered")
         let navigate = on.first { $0.title == "Navigate" }
         expect(navigate?.items.first?.keys.count == 6, "six digits with the calendar")
-        expect(navigate?.items.first?.desc.hasPrefix("sitrep · calendar") == true, "Calendar is 2")
+        expect(navigate?.items.first?.desc.hasPrefix("home · calendar") == true, "Calendar is 2")
         expect(navigate?.items.contains { $0.keys == ["⇧C"] } == true, "⇧C opens it")
 
         let text = ProductGuide.shortcuts(calendar: true)
@@ -202,14 +202,14 @@ struct ProductGuideTests {
     /// in it, and was diffed against main's output when this was written.
     static func withTheCalendarOffTheGuideIsMains() {
         let mains = [
-            "getting_around", "sitrep", "reading_mail", "writing_mail", "mail_list", "triage",
+            "getting_around", "home", "reading_mail", "writing_mail", "mail_list", "triage",
             "sender_rules", "reminders", "search", "login_codes", "assistant", "app_and_accounts",
             "whats_new",
         ]
         expect(ProductGuide.topics(calendar: false).map(\.rawValue) == mains, "off: main's topics, in main's order")
         expect(
             ProductGuide.topics(calendar: true).map(\.rawValue)
-                == ["getting_around", "sitrep", "calendar"] + mains.dropFirst(2),
+                == ["getting_around", "home", "calendar"] + mains.dropFirst(2),
             "on: the calendar topic third")
         let index = ProductGuide.topicIndex(calendar: false)
         expect(!index.contains("calendar:"), "off: the schema offers no calendar topic")
@@ -221,10 +221,10 @@ struct ProductGuideTests {
             expect(!text.contains("⇧C"), "off: \(topic.rawValue) teaches no ⇧C")
         }
         let off = ProductGuide.text(.gettingAround, runningVersion: nil, calendar: false)
-        expect(off.contains("- 1 Sitrep:"), "off: 1 is the sitrep")
+        expect(off.contains("- 1 Home:"), "off: 1 is Home")
         expect(off.contains("- 2 Emails:") && off.contains("- 5 Groups:"), "off: Emails 2 to Groups 5")
         expect(!off.contains("- 6 "), "off: no sixth page")
-        expect(off.contains("modifier):\n- 1 Sitrep"), "the list sits right under its heading")
+        expect(off.contains("modifier):\n- 1 Home"), "the list sits right under its heading")
         expect(off.contains("the key opens Settings > Groups.\n- Usage and Settings"), "and runs straight on")
         let on = ProductGuide.text(.gettingAround, runningVersion: nil, calendar: true)
         expect(on.contains("- 2 Calendar:") && on.contains("- 3 Emails:"), "on: Calendar 2, Emails 3")

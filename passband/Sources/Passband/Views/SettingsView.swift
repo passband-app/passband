@@ -119,7 +119,7 @@ struct SettingsView: View {
             // Escape unwinds one step at a time: a search is a state you can be
             // in, so it is what Escape leaves first. Pressing it twice from a
             // search still lands on the sitrep.
-            KeyBinding("Escape", searching ? "clear the search" : "back to sitrep") {
+            KeyBinding("Escape", searching ? "clear the search" : "back to home") {
                 if searching {
                     query = ""
                     searchFocused = false
@@ -724,14 +724,14 @@ struct RowDivider: View {
 
 // MARK: - general
 
-/// The name the sitrep greets you by, and the one place to change it.
+/// The name Passband greets you by, and the one place to change it.
 struct YouSection: View {
     @Environment(Prefs.self) private var prefs
 
     var body: some View {
         @Bindable var prefs = prefs
         SectionCard(label: "You") {
-            SettingsRow(title: "Name", detail: "What the sitrep greeting calls you.") {
+            SettingsRow(title: "Name", detail: "The name Passband greets you by.") {
                 TextField("your name", text: $prefs.userName)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
@@ -1197,7 +1197,7 @@ struct DeveloperSection: View {
         SectionCard(label: "Developer") {
             SettingsRow(
                 title: "Dev mode",
-                detail: "Adds re-triage buttons to the sitrep and open emails. Re-triaging spends model budget."
+                detail: "Adds re-triage buttons to Home and open emails. Re-triaging spends model budget."
             ) {
                 Toggle("dev mode", isOn: $prefs.developerMode)
                     .toggleStyle(.switch)

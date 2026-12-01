@@ -1477,7 +1477,7 @@ function Land({ id, children }: { id: string; children: ReactNode }) {
   return <div className="pb-land" data-land={id}><div>{children}</div></div>;
 }
 
-// The app's rail: Sitrep, Calendar, Mail and Login codes on the digit keys,
+// The app's rail: Home, Calendar, Mail and Login codes on the digit keys,
 // then a hairline and the account's own group.
 function Rail({ on }: { on: "sitrep" | "calendar" }) {
   return (
@@ -1628,13 +1628,13 @@ function AppMock() {
     <div
       className="pb-app"
       role="img"
-      aria-label="The Passband sitrep. A headline reads: the offsite has a date and your keyboard lands today. Seven rows of mail are for your eyes, led by a lease renewal three days past due and an appointment to confirm today. Newsletters wait under them, articles ahead of promotions. A sidebar holds the calendar, packages by name, billing and receipts."
+      aria-label="The Passband Home page. A headline reads: the offsite has a date and your keyboard lands today. Seven rows of mail are for your eyes, led by a lease renewal three days past due and an appointment to confirm today. Newsletters wait under them, articles ahead of promotions. A sidebar holds the calendar, packages by name, billing and receipts."
     >
       <div className="pb-app-bar">
         <div className="pb-lights" aria-hidden="true"><i /><i /><i /></div>
         <div className="pb-app-title">
           <b>passband</b>
-          <small>SITREP</small>
+          <small>HOME</small>
         </div>
         <div className="pb-app-tools">
           <span><Glyph name="compose" /></span>
@@ -3272,8 +3272,8 @@ export function App() {
             a package, a receipt, someone waiting on an answer.
           </p>
           <p>
-            The sitrep, the notifications on your phone and the AI agent you already use all
-            work from that same reading.
+            What you see in the app, the notifications on your phone and the AI agent you
+            already use all work from that same reading.
           </p>
         </div>
       </section>

@@ -552,17 +552,26 @@ a tracking number, with no code per store.
   for an unknown carrier or status would otherwise hide the order and leave
   nothing. An Amazon box covers its order through its tracker link even when
   its record carries a TBA number.
-- **A platform address and its store's own domain can be one store.** Every
-  order mail a Shopify shop sends carries an order link,
+- **A platform address and its store's own domain can be one store.** Many of
+  a Shopify shop's order mails carry an order link,
   `https://<domain>/<shop id>/orders/<token>`, and the shop id is also in its
   platform address (`store+<shop id>@`). `shop_links` reads it. Names and
-  order numbers prove nothing here, and neither does the other sender's mail:
-  a stranger can write any link in their own mail, but not in this card's.
-  - A tracked package of the other sender covers the card when the CARD's own
-    mail has the link. The package's mail must authenticate and print the
-    order, as above.
+  order numbers prove nothing here, and another sender's mail cannot prove it
+  is this card's store, whatever it links to.
+  - A row VOUCHES for a shop when its own mail names that one and no other, so
+    two shops on one domain, or a stray link beside the real one, leave the
+    rows apart. A link on the platform's own domain names no store.
+  - A tracked package of the other sender covers the card when the CARD
+    vouches. The package's mail must authenticate and print the order, as
+    above, and a package whose links name only another shop on that domain
+    does not cover it.
   - With no tracking number on either side, the two order rows become the
-    platform's one when the mail of EACH has the link.
+    platform's one when EACH vouches. The joined row is cleared only when
+    every row it replaces was, so clearing a duplicate never hides the kept
+    one.
+  - Retiring a visible order card whose package the owner had cleared takes
+    the purchase off the rail: clearing its package clears the purchase. Newer
+    mail or a carrier update brings the package back.
   - Two companies, two shops, and freemail addresses are never one store. A
     rebuild of an order row also rebuilds that order's rows under every other
     scope.
@@ -576,7 +585,9 @@ store whose mail has no order link stay two cards; an order shipped in parts
 retires its card when the first box ships; mail without a tracking number that
 comes after a package covers its order (a "Delivered") updates nothing, because
 it may be about another box of the order; an order card that comes back after
-being covered has lost its cleared state.
+being covered or joined has lost its cleared state. Vouching trusts the link's
+whole organisation domain, and reads every link in the row's mail, including
+text a customer or a quoted message put there.
 
 Backfill: `migrate::project_order_fallbacks`,
 marker `order_fallbacks_projected_v2` (`_v2` reran it for the cross-scope

@@ -33,6 +33,9 @@ pub const KEY_PREFIX: &str = "order:";
 /// Sending domains that carry many unrelated stores' mail.
 const RELAY_DOMAINS: &[&str] = &["shopifyemail.com"];
 
+/// Organisation domains that are the platform itself, never a store's own.
+const PLATFORM_DOMAINS: &[&str] = &["shopify.com", "shopifyemail.com", "shop.app"];
+
 /// Is this a key [`key`] minted?
 pub fn is_key(number: &str) -> bool {
     number.starts_with(KEY_PREFIX)
@@ -101,36 +104,34 @@ pub fn shop_between(a: &str, b: &str) -> Option<Shop> {
     shop(&a, &b).or_else(|| shop(&b, &a))
 }
 
-/// Is this row key's scope a shop's address on a platform?
-pub fn is_platform_row(row_key: &str) -> bool {
-    row_key
-        .strip_prefix(KEY_PREFIX)
-        .is_some_and(|rest| rest.contains('@'))
-}
-
 fn is_shop_id(id: &str) -> bool {
     (5..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// The shops a mail's order links name. Proof only about the mail's own
-/// sender: whoever wrote the mail chose its links, so a stranger's mail can
-/// name any shop, but cannot put a link into an order's own mail.
+/// The shops a mail's order links name. Read for a ROW'S own mail, whose
+/// sender is the row's: another sender's mail can link to anything. It trusts
+/// the link's whole organisation domain, and it does not know who wrote the
+/// text around the link, so the caller wants one shop across the whole row.
 pub fn shop_links(text: &str, html: &str) -> BTreeSet<Shop> {
     static LINK: OnceLock<Regex> = OnceLock::new();
-    let link = LINK.get_or_init(|| rx(r#"https://[^\s"'<>()\[\]]+"#));
+    let link = LINK.get_or_init(|| rx(r#"https?://[^\s"'<>()\[\]]+"#));
     [text, html]
         .into_iter()
         .flat_map(|part| link.find_iter(part))
         .filter_map(|m| {
             let url = url::Url::parse(m.as_str()).ok()?;
+            if url.scheme() != "https" {
+                return None;
+            }
             let mut path = url.path_segments()?;
             let (id, orders, token) = (path.next()?, path.next()?, path.next()?);
             let token_ok = token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit());
             if !is_shop_id(id) || orders != "orders" || !token_ok {
                 return None;
             }
-            Some(Shop {
-                domain: super::ghost::organisation_domain(url.host_str()?)?,
+            let domain = super::ghost::organisation_domain(url.host_str()?)?;
+            (!PLATFORM_DOMAINS.contains(&domain.as_str())).then(|| Shop {
+                domain,
                 id: id.to_string(),
             })
         })
@@ -257,6 +258,8 @@ mod tests {
             "https://example.com/111111/orders/1001".to_string(),
             format!("https://example.com/x/111111/orders/{TOKEN}"),
             format!("https://click.example.net/?u=https://example.com/111111/orders/{TOKEN}"),
+            format!("http://click.example.net/?u=https://example.com/111111/orders/{TOKEN}"),
+            format!("https://checkout.shopify.com/111111/orders/{TOKEN}"),
             format!("example.com/111111/orders/{TOKEN}"),
         ] {
             assert!(found(&not, "").is_empty(), "{not}");

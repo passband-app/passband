@@ -48,8 +48,14 @@ const pages: Record<string, string> = {
   "/icon.svg": "icon.svg",
   // Dark-mode favicon: the tab strip follows the OS theme, not the page.
   "/icon-dark.svg": "icon-dark.svg",
-  // Groundless, for the landing page's own dark field.
+  // The colour envelope on its own, with no tile. The social card uses it.
   "/mark.svg": "mark.svg",
+  // The header logo (envelope and name) and the footer's quiet envelope,
+  // each drawn twice: once for light pages and once for dark ones.
+  "/lockup.svg": "lockup.svg",
+  "/lockup-on-dark.svg": "lockup-on-dark.svg",
+  "/mark-foot.svg": "mark-foot.svg",
+  "/mark-foot-on-dark.svg": "mark-foot-on-dark.svg",
   // The same mark as raster, for the invite email. No mail client renders SVG.
   // mark.png is the ink ramps, kept for invites already sitting in inboxes;
   // mark-light.png is the lit ramps the current (dark) invite email uses.

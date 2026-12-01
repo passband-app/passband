@@ -39,8 +39,11 @@ code { font-family: var(--mono); font-size: 0.88em; }
   padding: 1.4rem var(--gutter); max-width: 84rem; margin: 0 auto; box-sizing: border-box; }
 .brand { display: flex; align-items: center; gap: 0.6rem; color: var(--ink); }
 .brand:hover { text-decoration: none; }
-.brand img { width: 42px; height: auto; }
-.brand span { font-family: var(--serif); font-size: 1.5rem; font-weight: 500; }
+.brand img { height: 28px; width: auto; }
+/* Two files per logo, one drawn for each ground. Pages are dark unless they opt in to light. */
+:is(.brand, .foot-mark) .on-light { display: none; }
+html[data-theme="light"] :is(.brand, .foot-mark) .on-light { display: block; }
+html[data-theme="light"] :is(.brand, .foot-mark) .on-dark { display: none; }
 .nav { display: flex; gap: 1.4rem; font-size: 0.9rem; }
 .nav a { color: var(--faint); }
 .foot nav a { color: var(--dim); }
@@ -102,8 +105,8 @@ h2 em { font-style: normal; color: var(--accent-ink); }
 /* The pages' sections are 84rem including their gutters; this matches their content edge. */
 .foot-grid, .foot-legal { max-width: calc(84rem - 2 * var(--gutter)); margin-inline: auto; }
 .foot-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3rem; }
-.foot-mark { width: fit-content; align-self: start; opacity: 0.35; filter: grayscale(1); transition: opacity 0.2s; }
-.foot-mark:hover { opacity: 0.6; }
+.foot-mark { width: fit-content; align-self: start; opacity: 0.5; transition: opacity 0.2s; }
+.foot-mark:hover { opacity: 0.8; }
 .foot-mark img { display: block; width: 3.5rem; height: auto; }
 .foot nav { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .foot nav p { margin: 0 0 0.75rem; color: var(--faintest); font-size: 0.95rem; }
@@ -198,7 +201,6 @@ html[data-theme="light"] .top { position: relative; z-index: 1; }
 html[data-theme="light"] .cta { color: #fff; background: var(--ink);
   box-shadow: 0 1px 2px rgba(29,36,48,0.12), 0 10px 24px -10px rgba(29,36,48,0.45); }
 html[data-theme="light"] .cta:hover { color: #fff; background: #2B3444; }
-html[data-theme="light"] .foot-mark { filter: none; opacity: 0.55; }
 html[data-theme="light"] .table-wrap { background: var(--card); box-shadow: inset 0 0 0 1px var(--hair-strong), var(--shadow); }
 html[data-theme="light"] th { background: #F6F3EE; }
 html[data-theme="light"] .hero { isolation: isolate; }

@@ -15,6 +15,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 bun build card.ts --outfile "$tmp/card.js" >/dev/null
-cp card.html "$site/mark.svg" "$site/newsreader-var.woff2" "$tmp/"
+cp card.html "$site/lockup-on-dark.svg" "$site/newsreader-var.woff2" "$tmp/"
 bun run shoot.ts "$tmp" "$site/og.png"
 echo "wrote passband-site/og.png"

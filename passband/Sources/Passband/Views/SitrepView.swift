@@ -1536,35 +1536,21 @@ struct ZonePill: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    @State private var keyWidth: CGFloat = 0
 
     private var lit: Bool { hovering && !working }
     private var strong: Bool { lit || working }
 
+    /// The keycap's inset from the plate's leading end.
+    private static var keyInset: CGFloat { Space.s2 }
+    /// Where the keycap ends, in from the pill's own leading edge.
+    private static var keyEnd: CGFloat { Space.s4 }
+    /// How far the plate reaches past the pill's leading edge to hold it.
+    private var reach: CGFloat { lit && key != nil ? keyWidth + Self.keyInset - Self.keyEnd : 0 }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.scaled(5)) {
-                // THE KEY ONLY ON HOVER. At rest the corner says what the
-                // button is; reaching for it is when the shortcut is worth
-                // teaching, so the keycap slides in then and the pill grows
-                // out to the left (it is pinned to the card's right edge).
-                if lit, let key {
-                    Text(key)
-                        .font(Typo.mono(9.5, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                        .padding(.horizontal, Space.scaled(9))
-                        .padding(.vertical, Space.s2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Palette.accentSoft)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Palette.accent.opacity(0.5), lineWidth: 0.75)
-                        )
-                        // Fades in while the pill widens: the only motion is
-                        // the left edge moving out.
-                        .transition(.opacity)
-                }
                 Image(systemName: symbol)
                     .font(Typo.ui(9.5, weight: .semibold))
                     .foregroundStyle(Palette.accent)
@@ -1573,13 +1559,33 @@ struct ZonePill: View {
                     .foregroundStyle(lit ? Palette.ink : Palette.inkDim)
                     .contentTransition(.opacity)
             }
-            .padding(.leading, lit && key != nil ? Space.scaled(3) : Space.scaled(9))
-            .padding(.trailing, Space.scaled(9))
+            .padding(.horizontal, Space.scaled(9))
             .padding(.vertical, Space.scaled(3))
-            .background(
+            // THE KEY ONLY ON HOVER. At rest the corner says what the button
+            // is; reaching for it is when the shortcut is worth teaching.
+            //
+            // NEITHER THE KEYCAP NOR THE PLATE'S REACH IS LAYOUT. A pill that
+            // changed size moved the page: the keycap is taller than the label,
+            // so the header grew and every row under it dropped. And its width
+            // moved the pill in the header at once, outside this view's
+            // animation, while the label was still travelling inside it, which
+            // threw the words to the right on the way out.
+            .background {
                 Capsule(style: .continuous)
                     .fill(Palette.accentSoft.opacity(strong ? 0.9 : 0.35))
-            )
+                    .padding(.leading, -reach)
+            }
+            .overlay(alignment: .leading) {
+                if let key {
+                    keycap(key)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keyWidth = $0 }
+                        // Ends at `keyEnd` and runs out to the left from there.
+                        .offset(x: Self.keyEnd - keyWidth)
+                        .opacity(lit ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             #if os(macOS)
                 // Alive without a spinner: the flow hint's glint, all the way
                 // round the capsule, for as long as the wait lasts.
@@ -1596,6 +1602,20 @@ struct ZonePill: View {
         .animation(.easeOut(duration: 0.25), value: working)
         .help(help)
         .accessibilityLabel(working ? (workingLabel ?? accessibilityName) : accessibilityName)
+    }
+
+    private func keycap(_ key: String) -> some View {
+        Text(key)
+            .font(Typo.mono(9.5, weight: .semibold))
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, Space.scaled(9))
+            .padding(.vertical, 1)
+            .background(Capsule(style: .continuous).fill(Palette.accentSoft))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(Palette.accent.opacity(0.5), lineWidth: 0.75)
+            )
+            .fixedSize()
     }
 }
 

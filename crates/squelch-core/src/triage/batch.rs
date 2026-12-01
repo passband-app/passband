@@ -18,13 +18,12 @@
 //! requests (measured: one write, then a read on every other request), but
 //! not with the synchronous calls, so batches should be large.
 //!
-//! Failure is never worse than not batching:
-//! - A batch the endpoint will not create (a 4xx: a gateway without the
-//!   route, a key not allowed to batch) turns batching off for the process
-//!   and answers [`BatchError::Unavailable`], which the caller takes as "send
-//!   it synchronously". The live pass then takes background work back.
-//! - A batch that has not ended within [`Pacing::max_wait`] is cancelled,
-//!   and its calls answer as retryable, like a provider outage.
+//! When a batch fails, its jobs go back to the queue:
+//! - A batch the endpoint will not create (a 4xx), or one it creates and will
+//!   not let us read, turns batching off for the process, and the live pass
+//!   takes background work back at its own concurrency.
+//! - A failed status or results read is asked again: the batch is paid for.
+//! - A batch that has not ended within [`Pacing::max_wait`] is cancelled.
 //! - A daemon that stops mid-batch loses the batch; its jobs' leases expire
 //!   and they are claimed again. That batch is paid for twice, at most once
 //!   per restart.
@@ -56,6 +55,21 @@ pub struct Pacing {
     pub max_wait: Duration,
 }
 
+const CREATE_TIMEOUT: Duration = Duration::from_secs(120);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const RESULT_TRIES: u32 = 3;
+
+impl Pacing {
+    /// The longest [`Batcher::send`] takes to answer: the wait, and every
+    /// request around it at its own timeout.
+    pub fn answer_within(&self) -> Duration {
+        self.quiet
+            + self.max_wait
+            + CREATE_TIMEOUT
+            + (READ_TIMEOUT + self.poll) * (RESULT_TRIES + 1)
+    }
+}
+
 impl Default for Pacing {
     fn default() -> Self {
         Self {
@@ -66,11 +80,27 @@ impl Default for Pacing {
     }
 }
 
+/// The failure kind of a call made while batching is off.
+pub const UNAVAILABLE: &str = "batch_unavailable";
+/// The failure kind of one request its batch's results left out: about that
+/// request, so it spends an attempt.
+pub const RESULT_MISSING: &str = "batch_result_missing";
+
+/// Whether a failure is the whole batch's, so the job spends no attempt.
+pub fn is_batch_failure(kind: &str) -> bool {
+    kind.starts_with("batch_") && kind != RESULT_MISSING
+}
+
+/// Whether a batch failure is known to have bought nothing.
+pub fn bought_nothing(kind: &str) -> bool {
+    kind == UNAVAILABLE || kind.starts_with("batch_create_http_")
+}
+
 /// Why [`Batcher::send`] did not answer with a Messages response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BatchError {
-    /// Batching is off (or just turned itself off): send the call
-    /// synchronously instead.
+    /// Batching is off (or just turned itself off) and nothing was bought:
+    /// the job goes back to the live pass.
     Unavailable,
     /// The batch itself failed (`batch_timeout`, `batch_unreachable`, ...):
     /// not the provider answering this request, so the caller retries the
@@ -106,7 +136,7 @@ struct Waiting {
     reply: oneshot::Sender<Answer>,
 }
 
-/// A call's answer: the Messages status and body, or "send it yourself".
+/// A call's answer: the Messages status and body, or why there is none.
 type Answer = Result<(u16, Value), BatchError>;
 
 /// Counts for logs and tests.
@@ -240,8 +270,14 @@ async fn follow(batcher: Arc<Batcher>, target: Target, calls: Vec<Waiting>) {
             for (custom_id, reply) in replies {
                 let answer = answers
                     .remove(&custom_id)
-                    .ok_or_else(|| BatchError::Failed("batch_result_missing".into()));
+                    .ok_or_else(|| BatchError::Failed(RESULT_MISSING.into()));
                 let _ = reply.send(answer);
+            }
+        }
+        Err(Failure::Unreadable(why)) => {
+            batcher.disable(&why);
+            for (_, reply) in replies {
+                let _ = reply.send(Err(BatchError::Failed("batch_unreadable".into())));
             }
         }
         Err(Failure::Refused(why)) => {
@@ -258,10 +294,14 @@ async fn follow(batcher: Arc<Batcher>, target: Target, calls: Vec<Waiting>) {
     }
 }
 
+/// Why a whole batch has no answers.
 enum Failure {
-    /// The endpoint will not batch at all (a 4xx on create).
+    /// The endpoint will not create a batch: nothing was bought.
     Refused(String),
-    /// This batch failed (transport, a 5xx, a timeout): its calls answer
+    /// A batch was made that this endpoint will not let us read. Batching
+    /// stops, so no more are bought unread.
+    Unreadable(String),
+    /// Transport, a 5xx, a timeout: this batch only. Its calls answer
     /// [`BatchError::Failed`] with this kind.
     Transient(String),
 }
@@ -275,19 +315,24 @@ fn with_headers(request: reqwest::RequestBuilder, target: &Target) -> reqwest::R
         })
 }
 
-async fn get_json(batcher: &Batcher, target: &Target, url: &str) -> Result<Value, Failure> {
-    let response = with_headers(batcher.http.get(url), target)
-        .send()
-        .await
-        .map_err(|_| Failure::Transient("batch_unreachable".into()))?;
+/// GET a batch resource. `Ok(None)` is a failure worth asking again about.
+async fn get_text(
+    batcher: &Batcher,
+    target: &Target,
+    url: &str,
+) -> Result<Option<String>, Failure> {
+    let request = with_headers(batcher.http.get(url), target).timeout(READ_TIMEOUT);
+    let Ok(response) = request.send().await else {
+        return Ok(None);
+    };
     let status = response.status().as_u16();
-    if !response.status().is_success() {
-        return Err(Failure::Transient(format!("batch_status_http_{status}")));
+    if response.status().is_success() {
+        return Ok(response.text().await.ok());
     }
-    response
-        .json()
-        .await
-        .map_err(|_| Failure::Transient("batch_unreadable".into()))
+    if status == 408 || status == 429 || status >= 500 {
+        return Ok(None);
+    }
+    Err(Failure::Unreadable(format!("batch read http_{status}")))
 }
 
 async fn run_batch(
@@ -295,15 +340,17 @@ async fn run_batch(
     target: &Target,
     requests: Vec<Value>,
 ) -> Result<HashMap<String, (u16, Value)>, Failure> {
+    let started = Instant::now();
     let batches = format!("{}/v1/messages/batches", target.base);
     let response = with_headers(batcher.http.post(&batches), target)
+        .timeout(CREATE_TIMEOUT)
         .header("content-type", "application/json")
         .json(&json!({"requests": requests}))
         .send()
         .await
         .map_err(|_| Failure::Transient("batch_unreachable".into()))?;
     let status = response.status().as_u16();
-    if (400..500).contains(&status) && status != 429 {
+    if (400..500).contains(&status) && status != 408 && status != 429 {
         return Err(Failure::Refused(format!("batch create http_{status}")));
     }
     if !response.status().is_success() {
@@ -312,37 +359,44 @@ async fn run_batch(
     let created: Value = response
         .json()
         .await
-        .map_err(|_| Failure::Transient("batch_unreadable".into()))?;
+        .map_err(|_| Failure::Unreadable("batch create answer".into()))?;
     let Some(id) = created["id"].as_str().map(str::to_owned) else {
-        return Err(Failure::Refused("batch create returned no id".into()));
+        return Err(Failure::Unreadable("batch create answer has no id".into()));
     };
-    let started = Instant::now();
+    let batch = format!("{batches}/{id}");
     let mut state = created;
     while !ended(&state) {
         if started.elapsed() >= batcher.pacing.max_wait {
-            let _ = with_headers(batcher.http.post(format!("{batches}/{id}/cancel")), target)
+            let _ = with_headers(batcher.http.post(format!("{batch}/cancel")), target)
+                .timeout(READ_TIMEOUT)
                 .send()
                 .await;
             return Err(Failure::Transient("batch_timeout".into()));
         }
         tokio::time::sleep(batcher.pacing.poll).await;
-        state = get_json(batcher, target, &format!("{batches}/{id}")).await?;
+        // The batch is paid for: a failed status read is asked again, up to
+        // `max_wait`, never a reason to abandon it.
+        if let Some(text) = get_text(batcher, target, &batch).await?
+            && let Ok(next) = serde_json::from_str(&text)
+        {
+            state = next;
+        }
     }
     // Always the base's own results route, never `results_url`: through a
     // gateway that URL is Anthropic's, where the virtual key means nothing.
-    let response = with_headers(batcher.http.get(format!("{batches}/{id}/results")), target)
-        .send()
-        .await
-        .map_err(|_| Failure::Transient("batch_unreachable".into()))?;
-    if !response.status().is_success() {
-        let status = response.status().as_u16();
-        return Err(Failure::Transient(format!("batch_results_http_{status}")));
+    for attempt in 0..RESULT_TRIES {
+        if attempt > 0 {
+            tokio::time::sleep(batcher.pacing.poll).await;
+        }
+        if let Some(text) = get_text(batcher, target, &format!("{batch}/results")).await? {
+            let answers = parse_results(&text);
+            if answers.is_empty() {
+                return Err(Failure::Unreadable("batch results".into()));
+            }
+            return Ok(answers);
+        }
     }
-    let text = response
-        .text()
-        .await
-        .map_err(|_| Failure::Transient("batch_unreadable".into()))?;
-    Ok(parse_results(&text))
+    Err(Failure::Transient("batch_results_unreachable".into()))
 }
 
 /// Anthropic says `processing_status: ended`; a gateway may say `status`.
@@ -438,6 +492,9 @@ mod tests {
         refuse: bool,
         gateway_shape: bool,
         never_end: bool,
+        /// Status reads to fail with this code before answering.
+        blips: std::sync::Mutex<u32>,
+        unreadable: bool,
         cancelled: std::sync::Mutex<u32>,
     }
 
@@ -468,8 +525,19 @@ mod tests {
             )
         };
         let status = |State(s): State<Arc<Upstream>>, Path(id): Path<String>| async move {
+            if s.unreadable {
+                return (StatusCode::NOT_FOUND, Json(json!({})));
+            }
+            let mut blips = s.blips.lock().unwrap();
+            if *blips > 0 {
+                *blips -= 1;
+                return (StatusCode::BAD_GATEWAY, Json(json!({})));
+            }
             let state = if s.never_end { "in_progress" } else { "ended" };
-            Json(json!({"id": id, "processing_status": state}))
+            (
+                StatusCode::OK,
+                Json(json!({"id": id, "processing_status": state})),
+            )
         };
         let cancel = |State(s): State<Arc<Upstream>>, Path(_id): Path<String>| async move {
             *s.cancelled.lock().unwrap() += 1;
@@ -593,7 +661,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refused_create_turns_batching_off_and_says_send_it_yourself() {
+    async fn a_refused_create_turns_batching_off() {
         let (base, _) = serve(Upstream {
             refuse: true,
             ..Default::default()
@@ -649,6 +717,46 @@ mod tests {
                 assert_eq!(parse_results(&text)["a"].0, status, "{kind}: {text}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_status_read_does_not_abandon_a_paid_batch() {
+        let (base, upstream) = serve(Upstream {
+            blips: std::sync::Mutex::new(3),
+            ..Default::default()
+        })
+        .await;
+        let batcher = Batcher::new(reqwest::Client::new(), fast());
+        let (status, _) = batcher
+            .send(target(&base), json!({"say": "x"}))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(*upstream.blips.lock().unwrap(), 0);
+        assert_eq!(upstream.batches.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_batch_that_cannot_be_read_stops_batching() {
+        let (base, upstream) = serve(Upstream {
+            unreadable: true,
+            ..Default::default()
+        })
+        .await;
+        let batcher = Batcher::new(reqwest::Client::new(), fast());
+        assert_eq!(
+            batcher.send(target(&base), json!({"say": "x"})).await,
+            Err(BatchError::Failed("batch_unreadable".into()))
+        );
+        assert_eq!(
+            batcher.send(target(&base), json!({"say": "y"})).await,
+            Err(BatchError::Unavailable)
+        );
+        assert_eq!(
+            upstream.batches.lock().unwrap().len(),
+            1,
+            "none bought after"
+        );
     }
 
     #[test]

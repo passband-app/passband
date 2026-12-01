@@ -628,8 +628,7 @@ async fn classify_anthropic(
     };
     // A background turn goes through the batch API when it can (see
     // `triage::batch`): the same body, answered as this endpoint would have.
-    // Batching off, or an endpoint that is not a Messages one, is the
-    // synchronous call below.
+    // An endpoint that is not a Messages one is the synchronous call below.
     let batched = match (batch, super::batch::base_of(url)) {
         (Some(batcher), Some(base)) => {
             let mut headers = vec![
@@ -644,7 +643,15 @@ async fn classify_anthropic(
                 .await
             {
                 Ok((status, answer)) => Some(batch_answer(status, answer)?),
-                Err(super::batch::BatchError::Unavailable) => None,
+                // Not sent synchronously from here: a whole batch of jobs
+                // would go out at once. The worker requeues the job.
+                Err(super::batch::BatchError::Unavailable) => {
+                    return Err(ClassifyError {
+                        kind: super::batch::UNAVAILABLE.into(),
+                        retryable: true,
+                        retry_after: None,
+                    });
+                }
                 Err(super::batch::BatchError::Failed(kind)) => {
                     return Err(ClassifyError {
                         kind,

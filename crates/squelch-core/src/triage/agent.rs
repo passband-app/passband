@@ -165,11 +165,10 @@ pub struct AgentConnection<'a> {
     pub batch: Option<&'a std::sync::Arc<crate::triage::batch::Batcher>>,
 }
 
-/// One batched turn's wall clock: the batch's longest wait, a poll past it
-/// for the cancel to land, and the usual slack.
+/// One batched turn's wall clock: the longest a batch takes to answer, and
+/// the usual slack.
 pub fn batched_turn_secs(batcher: &crate::triage::batch::Batcher) -> u64 {
-    let pacing = batcher.pacing();
-    (pacing.max_wait + pacing.poll).as_secs() + crate::triage::agent_config::DEADLINE_SLACK_SECS
+    batcher.pacing().answer_within().as_secs() + crate::triage::agent_config::DEADLINE_SLACK_SECS
 }
 
 /// A run's wall clock: [`AgentConfig::run_deadline_secs`], or for a batched

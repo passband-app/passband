@@ -4,8 +4,8 @@
 //! Every request goes to the candidate's provider and is PAID. [`consent`]
 //! names the volume and the endpoint and refuses without `--yes`.
 use crate::asof::{AsOfData, AsOfReader, open_snapshot_sql};
-use crate::case::{Case, Fidelity, first_user_message, read_cases};
-use crate::export::{CASES_FILE, SNAPSHOT_FILE};
+use crate::case::{Case, Cohort, Fidelity, first_user_message, prompt_version_number, read_cases};
+use crate::export::{CASES_FILE, MANIFEST_FILE, SNAPSHOT_FILE, user_message_sizes};
 use crate::pricing::{Prices, builtin};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
@@ -214,6 +214,40 @@ impl FidelityFilter {
             Self::Reconstructed => fidelity != Fidelity::Suspect,
             Self::All => true,
         }
+    }
+}
+
+/// Which side of first contact to replay. Applied before sampling, so a
+/// sample of one side is stratified within it and weighted back to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContactFilter {
+    #[default]
+    All,
+    /// First contact at T, on dated facts.
+    First,
+    /// Not first contact: the control.
+    Known,
+}
+
+impl ContactFilter {
+    pub fn admits(self, case: &Case) -> bool {
+        match self {
+            Self::All => true,
+            Self::First => case.cohort() == Cohort::First,
+            Self::Known => case.cohort() == Cohort::Known,
+        }
+    }
+
+    /// Refuses to pick a side of a dataset that does not record one: every
+    /// case in it would silently count as neither.
+    pub fn check(self, cases: &[Case]) -> Result<()> {
+        if self != Self::All && cases.iter().all(|c| c.cohort() == Cohort::Unmeasured) {
+            bail!(
+                "this dataset was exported before outreach facts, so no case says whether it was first contact; export it again"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -460,6 +494,7 @@ pub struct RunOptions {
     /// Smallest per-stratum sample ([`SAMPLE_FLOOR`] by default).
     pub sample_floor: usize,
     pub fidelity: FidelityFilter,
+    pub contact: ContactFilter,
     /// Restrict to these case ids.
     pub cases: Vec<i64>,
     /// Overrides the candidate's effort.
@@ -685,16 +720,19 @@ pub const PROGRESS_EVERY: usize = 25;
 /// And at least this often while pairs run.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
 
-pub async fn run(options: &RunOptions) -> Result<RunSummary> {
+/// The cases a run would replay, and its sample of them.
+fn select(options: &RunOptions) -> Result<(Vec<Case>, Selection)> {
     let all = read_cases(&options.dataset.join(CASES_FILE))?;
     for id in &options.cases {
         if !all.iter().any(|case| case.id == *id) {
             bail!("no case {id} in {}", options.dataset.display());
         }
     }
+    options.contact.check(&all)?;
     let cases: Vec<Case> = all
         .into_iter()
         .filter(|case| options.fidelity.admits(case.fidelity))
+        .filter(|case| options.contact.admits(case))
         .filter(|case| options.cases.is_empty() || options.cases.contains(&case.id))
         .collect();
     let selection = match (options.sample_total, options.sample) {
@@ -705,6 +743,184 @@ pub async fn run(options: &RunOptions) -> Result<RunSummary> {
             strata: BTreeMap::new(),
         },
     };
+    Ok((cases, selection))
+}
+
+/// `(index, weight, rep)` still to run: not yet in the run's results.
+fn pending(
+    options: &RunOptions,
+    cases: &[Case],
+    selection: &Selection,
+    dir: &Path,
+) -> Result<Vec<(usize, f64, u32)>> {
+    let done = completed_keys(&dir.join(RESULTS_FILE))?;
+    let mut pending = Vec::new();
+    for &(index, weight) in &selection.picks {
+        for rep in 0..options.reps {
+            if !done.contains(&(cases[index].id.to_string(), rep)) {
+                pending.push((index, weight, rep));
+            }
+        }
+    }
+    Ok(pending)
+}
+
+/// What a run would cost, from the gold runs' billed tokens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostEstimate {
+    pub cases: usize,
+    /// `(case, rep)` runs still to make.
+    pub pending: usize,
+    /// USD at production's measured cache hit share; None when the manifest
+    /// has none.
+    pub expected: Option<f64>,
+    /// USD if no prefix is ever a cache hit.
+    pub uncached: f64,
+    /// The gold models whose token counts this rests on, with run counts.
+    pub gold_models: BTreeMap<String, usize>,
+}
+
+impl CostEstimate {
+    pub fn lines(&self, model: &str) -> String {
+        let golds = self
+            .gold_models
+            .iter()
+            .map(|(model, n)| format!("{model} ({n})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "estimate for {} run(s) over {} case(s) on {model}; no model was called\n\
+             expected, at production's cache hit share: {}\n\
+             with no cache hits at all: ${:.2}\n\
+             Basis: what each case's own gold run was billed for, on {golds}, at this candidate's prices. \
+             Input is scaled to today's context, and no call is assumed to have a smaller prompt than the newest gold prompt version's. \
+             Not included: a different model's or effort's own output and turns, prompt text newer than any gold, and retries. \
+             The figure is an estimate, so run with --max-usd (a batch run checks it only before it starts).",
+            self.pending,
+            self.cases,
+            self.expected.map_or(
+                "unavailable (the manifest has no cache hit share)".into(),
+                |usd| { format!("${usd:.2}") }
+            ),
+            self.uncached,
+        )
+    }
+}
+
+fn prefix_tokens(usage: &Usage) -> u64 {
+    usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+}
+
+/// Cost a run without making it. No request, no key, nothing written.
+///
+/// Two corrections keep an old gold from making today's run look cheap: its
+/// input grows by what today's context adds (the outreach facts), and its
+/// cached prefix is at least the newest prompt version's median.
+pub fn estimate(options: &RunOptions) -> Result<CostEstimate> {
+    let Some(prices) = options.candidate.prices() else {
+        bail!(
+            "no price for {}; add input and output to its candidates.toml table",
+            options.candidate.model
+        );
+    };
+    let all = read_cases(&options.dataset.join(CASES_FILE))?;
+    let version = |case: &Case| prompt_version_number(&case.gold_meta.prompt_version);
+    let newest = all.iter().filter_map(version).max();
+    let mut prefixes: Vec<u64> = all
+        .iter()
+        .filter(|case| version(case) == newest)
+        .filter_map(|case| case.gold_meta.usage.first().map(prefix_tokens))
+        .collect();
+    prefixes.sort_unstable();
+    let floor = prefixes.get(prefixes.len() / 2).copied().unwrap_or(0);
+    let hit = std::fs::read_to_string(options.dataset.join(MANIFEST_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|manifest| manifest["production_cache_hit"]["share"].as_f64());
+    let (cases, selection) = select(options)?;
+    let effort = options.effort.clone().or(options.candidate.effort.clone());
+    let dir = run_dir_for(
+        &options.dataset,
+        &options.candidate_name,
+        effort.as_deref(),
+        options.candidate.batch,
+    );
+    let pending = pending(options, &cases, &selection, &dir)?;
+    let config = AgentTriageConfig::default();
+    let mut estimate = CostEstimate {
+        cases: selection.picks.len(),
+        pending: pending.len(),
+        expected: hit.map(|_| 0.0),
+        uncached: 0.0,
+        gold_models: BTreeMap::new(),
+    };
+    for &(index, _, _) in &pending {
+        let case = &cases[index];
+        let (now, then) = user_message_sizes(case, &config)?;
+        let growth = now as f64 / then.max(1) as f64;
+        *estimate
+            .gold_models
+            .entry(case.gold_meta.model.clone())
+            .or_default() += 1;
+        for usage in &case.gold_meta.usage {
+            let call = Usage {
+                input_tokens: (usage.input_tokens as f64 * growth).ceil() as u64,
+                output_tokens: usage.output_tokens,
+                cache_read_input_tokens: prefix_tokens(usage).max(floor),
+                cache_creation_input_tokens: 0,
+                cache_creation: None,
+            };
+            estimate.uncached += prices.projected_cost(&call, 0.0);
+            if let (Some(hit), Some(expected)) = (hit, estimate.expected.as_mut()) {
+                *expected += prices.projected_cost(&call, hit);
+            }
+        }
+    }
+    Ok(estimate)
+}
+
+/// Inside a dataset, so it is never mistaken for the newest one.
+pub const PRE_OUTREACH_DIR: &str = "pre-outreach";
+
+/// Write `<dataset>/pre-outreach`: the same cases with every outreach fact
+/// taken out of their contexts ([`Case::without_outreach`]), for a build from
+/// before cold outreach to run. That build would otherwise show its model
+/// facts its own production never had. `contact` filters as it does for a
+/// run, so the same `--total`, `--seed` and `--fidelity` pick the same cases
+/// with the same weights in both. Calling it again rewrites the cases only,
+/// so both sides can share one run directory. Returns the directory and its
+/// case count.
+pub fn pre_outreach(dataset: &Path, contact: ContactFilter) -> Result<(PathBuf, usize)> {
+    crate::refuse_repo_path(dataset)?;
+    let cases = read_cases(&dataset.join(CASES_FILE))?;
+    if cases.iter().all(|c| c.cohort() == Cohort::Unmeasured) {
+        bail!(
+            "this dataset has no outreach facts to take out; it is already what an older build exports"
+        );
+    }
+    let dir = dataset.join(PRE_OUTREACH_DIR);
+    crate::private_dir(&dir)?;
+    for file in [SNAPSHOT_FILE, MANIFEST_FILE] {
+        let to = dir.join(file);
+        if !to.exists() {
+            std::fs::copy(dataset.join(file), &to)
+                .with_context(|| format!("copy {file} to {}", dir.display()))?;
+            crate::set_mode(&to, 0o600)?;
+        }
+    }
+    let mut lines = String::new();
+    let mut count = 0;
+    for case in cases.iter().filter(|case| contact.admits(case)) {
+        lines.push_str(&serde_json::to_string(&case.without_outreach())?);
+        lines.push('\n');
+        count += 1;
+    }
+    crate::private_write(&dir.join(CASES_FILE), lines.as_bytes())?;
+    Ok((dir, count))
+}
+
+pub async fn run(options: &RunOptions) -> Result<RunSummary> {
+    let (cases, selection) = select(options)?;
     let effort = options.effort.clone().or(options.candidate.effort.clone());
     let batch = options.candidate.batch;
     if batch && options.candidate.provider != Provider::Anthropic {
@@ -733,15 +949,12 @@ pub async fn run(options: &RunOptions) -> Result<RunSummary> {
             );
         }
     }
-    let done = completed_keys(&dir.join(RESULTS_FILE))?;
-    let mut pending = Vec::new();
-    for &(index, weight) in &selection.picks {
-        for rep in 0..options.reps {
-            if !done.contains(&(cases[index].id.to_string(), rep)) {
-                pending.push((index, weight, rep));
-            }
-        }
-    }
+    let pending = pending(options, &cases, &selection, &dir)?;
+    let with_facts = selection
+        .picks
+        .iter()
+        .filter(|(index, _)| cases[*index].cohort() != Cohort::Unmeasured)
+        .count();
     let mut summary = RunSummary {
         dir: dir.clone(),
         selected: selection.picks.len(),
@@ -779,6 +992,13 @@ pub async fn run(options: &RunOptions) -> Result<RunSummary> {
         &url,
         options.yes,
     )?;
+    if with_facts < selection.picks.len() {
+        eprintln!(
+            "squelch-eval: {} of {} cases carry no as-of outreach facts (an older export), so this run does not measure cold outreach on them",
+            selection.picks.len() - with_facts,
+            selection.picks.len()
+        );
+    }
     let api_key = match &options.candidate.api_key_env {
         Some(var) => std::env::var(var)
             .with_context(|| format!("the candidate's key is read from ${var}, which is unset"))?,
@@ -797,6 +1017,10 @@ pub async fn run(options: &RunOptions) -> Result<RunSummary> {
         "reps": options.reps,
         "concurrency": options.concurrency,
         "fidelity": options.fidelity,
+        "contact": options.contact,
+        // What says this run measured outreach: `report` believes nothing
+        // about outreach from a run without it.
+        "outreach_facts": with_facts,
         "cases": selection.picks.len(),
         "sample": match (options.sample_total, options.sample) {
             (Some((n, seed)), _) => json!({
@@ -1582,6 +1806,7 @@ mod tests {
             fidelity: Fidelity::Exact,
             fidelity_notes: Vec::new(),
             tags: vec![stratum.into()],
+            outreach: None,
             context: Default::default(),
             gold: Default::default(),
             gold_meta: GoldMeta {
@@ -1643,6 +1868,180 @@ mod tests {
         a.sort_unstable();
         b.sort_unstable();
         assert_eq!(a, b);
+    }
+
+    fn on_side(id: i64, stratum: &str, first: bool) -> Case {
+        let mut case = synthetic(id, stratum);
+        case.outreach = Some(crate::case::OutreachFacts {
+            first_contact: first,
+            uncertain: vec![],
+        });
+        case.context.first_contact = first;
+        case.context.initial = json!({"message": {"id": id, "body": "synthetic"},
+            "first_contact": first, "sender_is_contact": !first});
+        if first {
+            case.context.initial["copied_contacts"] = json!(1);
+        }
+        case
+    }
+
+    fn dataset_of(tag: &str, cases: &[Case]) -> PathBuf {
+        let dataset = fixture::temp_dir(tag).join("set");
+        crate::private_dir(&dataset).unwrap();
+        drop(SqliteStore::open(dataset.join(SNAPSHOT_FILE)).unwrap());
+        write_cases(&dataset, cases);
+        std::fs::write(
+            dataset.join(MANIFEST_FILE),
+            json!({"production_cache_hit": {"share": 0.5}}).to_string(),
+        )
+        .unwrap();
+        dataset
+    }
+
+    fn write_cases(dataset: &Path, cases: &[Case]) {
+        let lines: String = cases
+            .iter()
+            .map(|case| serde_json::to_string(case).unwrap() + "\n")
+            .collect();
+        std::fs::write(dataset.join(CASES_FILE), lines).unwrap();
+    }
+
+    /// `--contact` filters before sampling, so the weights are the side's
+    /// own. The pre-outreach dataset holds the same cases without one
+    /// outreach fact, and the same sample of it, taken with no filter (an
+    /// older build has none), picks the same cases at the same weights.
+    #[tokio::test]
+    async fn one_side_samples_alone_and_the_baseline_pairs_with_it() {
+        let mut cases = Vec::new();
+        for id in 1..=60 {
+            let stratum = if id % 3 == 0 { "fye" } else { "other" };
+            cases.push(on_side(id, stratum, id <= 24));
+        }
+        cases[0].outreach.as_mut().unwrap().uncertain = vec!["calendar".into()];
+        let dataset = dataset_of("contact", &cases);
+        let mut options = fixture::run_options(&dataset, "http://127.0.0.1:1/");
+        options.contact = ContactFilter::First;
+        options.sample_total = Some((10, 3));
+        let picked = |options: &RunOptions| {
+            let (cases, selection) = select(options).unwrap();
+            selection
+                .picks
+                .iter()
+                .map(|&(index, weight)| (cases[index].id, weight))
+                .collect::<Vec<_>>()
+        };
+        let first = picked(&options);
+        assert_eq!(first.len(), 10);
+        assert!(first.iter().all(|(id, _)| (2..=24).contains(id)));
+        let total: f64 = first.iter().map(|(_, weight)| weight).sum();
+        assert!(
+            (total - 23.0).abs() < 1e-9,
+            "the side's size, not the set's"
+        );
+
+        let (dir, count) = pre_outreach(&dataset, ContactFilter::First).unwrap();
+        assert_eq!(count, 23);
+        let mut baseline = fixture::run_options(&dir, "http://127.0.0.1:1/");
+        baseline.sample_total = Some((10, 3));
+        assert_eq!(picked(&baseline), first);
+        for case in read_cases(&dir.join(CASES_FILE)).unwrap() {
+            assert!(case.outreach.is_none() && !case.context.first_contact);
+            let initial = case.context.initial.as_object().unwrap();
+            assert!(
+                crate::case::OUTREACH_KEYS
+                    .iter()
+                    .all(|k| !initial.contains_key(*k))
+            );
+            assert_eq!(initial["sender_is_contact"], false, "the rest is kept");
+        }
+        // Not a dataset `--dataset`'s default could pick.
+        assert_eq!(
+            crate::export::resolve_dataset(dataset.parent().unwrap(), None).unwrap(),
+            dataset
+        );
+        // The other side replaces the cases and leaves the runs.
+        std::fs::create_dir_all(dir.join("runs/before")).unwrap();
+        assert_eq!(pre_outreach(&dataset, ContactFilter::Known).unwrap().1, 36);
+        assert!(dir.join("runs/before").is_dir());
+        // Neither works on a dataset with no facts, instead of finding none.
+        options.dataset = dir.clone();
+        assert!(select(&options).is_err());
+        assert!(pre_outreach(&dir, ContactFilter::All).is_err());
+        std::fs::remove_dir_all(dataset.parent().unwrap()).unwrap();
+    }
+
+    /// Only a run whose contexts carried the facts says so.
+    #[tokio::test]
+    async fn a_run_records_whether_its_contexts_had_outreach_facts() {
+        let h = harness(vec![]).await;
+        run(&options(&h)).await.unwrap();
+        let meta = |name: &str| -> Value {
+            let path = run_dir(&h.dataset, name, None).join(RUN_FILE);
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        assert_eq!(meta("mock")["outreach_facts"], 4);
+        let mut cases = read_cases(&h.dataset.join(CASES_FILE)).unwrap();
+        for case in &mut cases {
+            case.outreach = None;
+        }
+        write_cases(&h.dataset, &cases);
+        let mut old = options(&h);
+        old.candidate_name = "old".into();
+        run(&old).await.unwrap();
+        assert_eq!(meta("old")["outreach_facts"], 0);
+    }
+
+    /// The estimate prices gold's own tokens, never calls the model, needs
+    /// neither consent nor a key, writes nothing, and counts only what is
+    /// left to run.
+    #[tokio::test]
+    async fn an_estimate_prices_gold_tokens_and_calls_nothing() {
+        let usage = |input, prefix| Usage {
+            input_tokens: input,
+            output_tokens: 100_000,
+            cache_read_input_tokens: prefix,
+            cache_creation_input_tokens: 0,
+            cache_creation: None,
+        };
+        let mut cases = vec![on_side(1, "fye", false), on_side(2, "fye", false)];
+        for (case, version, prefix) in [(0, 28, 1_000_000), (1, 5, 10)] {
+            cases[case].gold_meta.model = "claude-opus-5-5".into();
+            cases[case].gold_meta.prompt_version = format!("agent-triage-v{version}");
+            cases[case].gold_meta.usage = vec![usage(1_000_000, prefix)];
+        }
+        let dataset = dataset_of("estimate", &cases);
+        let mut options = fixture::run_options(&dataset, "http://127.0.0.1:1/");
+        options.yes = false;
+        options.candidate.api_key_env = Some("SURELY_UNSET_EVAL_KEY".into());
+        options.cases = vec![1];
+        let one = estimate(&options).unwrap();
+        assert_eq!((one.cases, one.pending), (1, 1));
+        // $1 input, $0.2 output; the 1M prefix writes at $2 or reads at $0.1.
+        assert!((one.uncached - (1.0 + 0.2 + 2.0)).abs() < 1e-9, "{one:?}");
+        assert!((one.expected.unwrap() - (1.0 + 0.2 + 1.05)).abs() < 1e-9);
+        assert_eq!(one.gold_models["claude-opus-5-5"], 1);
+        let text = one.lines("mock-model");
+        assert!(text.contains("$2.25") && text.contains("$3.20"), "{text}");
+        // The old gold's input grows by today's facts, and its small prefix
+        // is priced at the newest prompt version's.
+        options.cases = vec![2];
+        let old = estimate(&options).unwrap();
+        assert!(old.uncached > one.uncached, "{old:?} {one:?}");
+        options.cases = vec![];
+        options.reps = 2;
+        assert_eq!(estimate(&options).unwrap().pending, 4);
+        assert!(!dataset.join("runs").exists(), "nothing written");
+        let dir = run_dir(&dataset, "mock", None);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(RESULTS_FILE), "{\"prompt_id\":\"1\",\"rep\":0}\n").unwrap();
+        assert_eq!(estimate(&options).unwrap().pending, 3);
+        std::fs::write(dataset.join(MANIFEST_FILE), "{}").unwrap();
+        let unknown = estimate(&options).unwrap();
+        assert_eq!(unknown.expected, None);
+        assert!(unknown.lines("m").contains("unavailable"));
+        options.candidate.input = None;
+        assert!(estimate(&options).is_err(), "unpriced is not free");
+        std::fs::remove_dir_all(dataset.parent().unwrap()).unwrap();
     }
 
     #[test]

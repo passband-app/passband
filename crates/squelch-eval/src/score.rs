@@ -200,6 +200,9 @@ pub const HARM_MODEL_FAILURE: f64 = 10.0;
 /// first matching entry wins.
 pub enum Coverage {
     Metrics(&'static [&'static str]),
+    /// No gold has it, so it is scored only where the owner labeled the case
+    /// ([`crate::outreach::LABEL_METRICS`]); unavailable everywhere else.
+    Labels(&'static [&'static str]),
     Unscored(&'static str),
 }
 
@@ -478,12 +481,49 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
         ),
     ),
     (
-        "outreach.*",
+        "outreach.kind",
+        Coverage::Labels(&["outreach", "outreach_kind"]),
+    ),
+    ("outreach.wanted", Coverage::Labels(&["outreach_wanted"])),
+    (
+        "outreach.shape",
         Coverage::Unscored(
-            "cold outreach is new in agent-triage-v28 and no gold has it yet; its placement effect is scored through `attention.show_in_fye`",
+            "no gold or label says how personal a pitch is; triage places nothing by it, it only picks which pitches the sender research looks into",
+        ),
+    ),
+    (
+        "outreach.follow_up",
+        Coverage::Unscored("no gold or label says it, and triage places nothing by it"),
+    ),
+    (
+        "outreach.reason",
+        Coverage::Unscored(
+            "free text with no gold to compare; `--diff` prints it for buried mail, to judge by reading",
+        ),
+    ),
+    (
+        "outreach.claimed_role",
+        Coverage::Unscored(
+            "free text quoting the sender's own claim, with no gold to compare; triage places nothing by it",
+        ),
+    ),
+    (
+        "outreach.claimed_organization",
+        Coverage::Unscored(
+            "free text quoting the sender's own claim, with no gold to compare; triage places nothing by it",
+        ),
+    ),
+    (
+        "outreach.carried",
+        Coverage::Unscored(
+            "set by the application, never the model: not a judgement and not in the model's schema",
         ),
     ),
 ];
+
+/// Decision fields the application writes and the model's schema never
+/// offers. Stored decisions hold them, so [`COVERAGE`] names them too.
+pub const APPLICATION_FIELDS: [&str; 1] = ["outreach.carried"];
 
 /// The first [`COVERAGE`] entry for a schema leaf path.
 pub fn coverage_for(path: &str) -> Option<&'static Coverage> {
@@ -1671,11 +1711,12 @@ pub fn coverage_gaps(leaves: &[String], table: &[(&str, Coverage)]) -> (Vec<Stri
     let unknown = table
         .iter()
         .filter_map(|(_, coverage)| match coverage {
-            Coverage::Metrics(ids) => Some(*ids),
+            Coverage::Metrics(ids) => Some((*ids, METRICS)),
+            Coverage::Labels(ids) => Some((*ids, &crate::outreach::LABEL_METRICS[..])),
             Coverage::Unscored(_) => None,
         })
-        .flatten()
-        .filter(|id| !METRICS.contains(id) && **id != "rank_delta")
+        .flat_map(|(ids, known)| ids.iter().filter(move |id| !known.contains(id)))
+        .filter(|id| **id != "rank_delta")
         .map(|id| (*id).to_owned())
         .collect();
     (missing, unknown)
@@ -2454,7 +2495,14 @@ mod tests {
 
     #[test]
     fn every_emitted_field_is_scored_or_says_why_not() {
-        let leaves = schema_leaves(&squelch_core::triage::agent::decision_schema());
+        let mut leaves = schema_leaves(&squelch_core::triage::agent::decision_schema());
+        for field in APPLICATION_FIELDS {
+            assert!(
+                !leaves.iter().any(|l| l == field),
+                "{field} is the model's to set now: score it as one"
+            );
+            leaves.push(field.to_owned());
+        }
         for expected in [
             "attention.factors.urgency",
             "records[bill].autopay",
@@ -2485,6 +2533,7 @@ mod tests {
                         *k,
                         match c {
                             Coverage::Metrics(m) => Coverage::Metrics(m),
+                            Coverage::Labels(l) => Coverage::Labels(l),
                             Coverage::Unscored(r) => Coverage::Unscored(r),
                         },
                     )
@@ -2497,6 +2546,56 @@ mod tests {
         let (_, unknown) =
             coverage_gaps(&leaves, &[("summary", Coverage::Metrics(&["sumary_sim"]))]);
         assert_eq!(unknown, vec!["sumary_sim".to_owned()]);
+        // A label metric is not an agreement metric, nor the reverse.
+        let (_, unknown) = coverage_gaps(
+            &leaves,
+            &[
+                ("outreach.kind", Coverage::Metrics(&["outreach_kind"])),
+                ("kinds", Coverage::Labels(&["kinds"])),
+            ],
+        );
+        assert_eq!(
+            unknown,
+            vec!["outreach_kind".to_owned(), "kinds".to_owned()]
+        );
+    }
+
+    /// Every field a stored outreach assessment can hold has its own entry,
+    /// the app-set one included, and only `kind` and `wanted` claim a score:
+    /// the two a label can settle.
+    #[test]
+    fn every_outreach_field_says_truthfully_how_it_is_scored() {
+        let stored = serde_json::to_value(OutreachAssessment {
+            carried: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let fields: BTreeSet<String> = stored.as_object().unwrap().keys().cloned().collect();
+        let named: BTreeSet<String> = COVERAGE
+            .iter()
+            .filter_map(|(key, _)| key.strip_prefix("outreach."))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(named, fields, "one entry each, and no wildcard");
+        let labeled: Vec<&str> = COVERAGE
+            .iter()
+            .filter_map(|(key, coverage)| match coverage {
+                Coverage::Labels(_) => Some(*key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labeled, vec!["outreach.kind", "outreach.wanted"]);
+        for field in ["carried", "reason", "claimed_role", "claimed_organization"] {
+            let coverage = coverage_for(&format!("outreach.{field}"));
+            assert!(
+                matches!(coverage, Some(Coverage::Unscored(_))),
+                "{field} cannot be scored"
+            );
+        }
+        match coverage_for("outreach.carried") {
+            Some(Coverage::Unscored(why)) => assert!(why.contains("set by the application")),
+            _ => panic!("carried is app-set"),
+        }
     }
 
     #[test]

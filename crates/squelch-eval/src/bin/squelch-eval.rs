@@ -3,8 +3,11 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use squelch_eval::export::{ExportOptions, export, resolve_dataset, sample, show};
+use squelch_eval::outreach::{Label, add_label};
 use squelch_eval::report::{ReportOptions, Verdict, adjudicate, report};
-use squelch_eval::run::{FidelityFilter, RunOptions, init, load_candidates, run};
+use squelch_eval::run::{
+    ContactFilter, FidelityFilter, RunOptions, estimate, init, load_candidates, pre_outreach, run,
+};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -60,6 +63,14 @@ enum Command {
         /// exact, reconstructed (default: everything but suspect), or all.
         #[arg(long, value_enum, default_value_t = FidelityFilter::Reconstructed)]
         fidelity: FidelityFilter,
+        /// One side of first contact, sampled on its own: first, or known
+        /// (the control). Needs a dataset with outreach facts.
+        #[arg(long, value_enum, default_value_t = ContactFilter::All)]
+        contact: ContactFilter,
+        /// Print what this run would cost and stop. Calls no model, needs no
+        /// key and writes nothing.
+        #[arg(long, conflicts_with = "yes")]
+        estimate: bool,
         /// Only these case ids.
         #[arg(long = "case")]
         cases: Vec<i64>,
@@ -128,6 +139,29 @@ enum Command {
         #[arg(long)]
         dataset: Option<PathBuf>,
     },
+    /// Label one case for the outreach numbers: is it cold outreach, of what
+    /// kind, and does the owner want it?
+    Label {
+        case_id: i64,
+        #[arg(long, action = clap::ArgAction::Set)]
+        outreach: bool,
+        /// sales, recruiting, investor, partnership, press, services,
+        /// favor_ask or other. Only with `--outreach true`.
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long, action = clap::ArgAction::Set)]
+        wanted: bool,
+        #[arg(long)]
+        dataset: Option<PathBuf>,
+    },
+    /// Write <dataset>/pre-outreach: the same cases without outreach facts,
+    /// for a build from before cold outreach to run as the baseline.
+    PreOutreach {
+        #[arg(long, value_enum, default_value_t = ContactFilter::All)]
+        contact: ContactFilter,
+        #[arg(long)]
+        dataset: Option<PathBuf>,
+    },
     /// Pretty-print one case.
     Show {
         case_id: i64,
@@ -140,6 +174,12 @@ enum Command {
         per_stratum: usize,
         #[arg(long, default_value_t = 0)]
         seed: u64,
+        /// One side of first contact.
+        #[arg(long, value_enum, default_value_t = ContactFilter::All)]
+        contact: ContactFilter,
+        /// Leave gold out, for labeling.
+        #[arg(long)]
+        blind: bool,
         #[arg(long)]
         dataset: Option<PathBuf>,
     },
@@ -189,6 +229,8 @@ async fn main() -> Result<()> {
             floor,
             seed,
             fidelity,
+            contact,
+            estimate: only_estimate,
             cases,
             effort,
             yes,
@@ -204,7 +246,7 @@ async fn main() -> Result<()> {
             };
             config.batch |= batch;
             let dataset = resolve_dataset(&root, dataset.as_deref())?;
-            let summary = run(&RunOptions {
+            let options = RunOptions {
                 dataset,
                 candidate_name: candidate,
                 candidate: config,
@@ -214,13 +256,18 @@ async fn main() -> Result<()> {
                 sample_total: total.map(|n| (n, seed)),
                 sample_floor: floor,
                 fidelity,
+                contact,
                 cases,
                 effort,
                 yes,
                 backoff: std::time::Duration::from_secs(2),
                 max_usd,
-            })
-            .await?;
+            };
+            if only_estimate {
+                println!("{}", estimate(&options)?.lines(&options.candidate.model));
+                return Ok(());
+            }
+            let summary = run(&options).await?;
             println!(
                 "{} ok, {} failed, {} infra errors, {} unfinished, {} already done; {}",
                 summary.ok,
@@ -276,6 +323,30 @@ async fn main() -> Result<()> {
             let ruling = adjudicate(&dataset, case_id, &field, verdict, &run)?;
             println!("{}", serde_json::to_string(&ruling)?);
         }
+        Command::Label {
+            case_id,
+            outreach,
+            kind,
+            wanted,
+            dataset,
+        } => {
+            let dataset = resolve_dataset(&root, dataset.as_deref())?;
+            let label = Label {
+                case_id,
+                outreach,
+                kind: kind
+                    .map(|kind| serde_json::from_value(serde_json::Value::String(kind)))
+                    .transpose()?,
+                wanted,
+            };
+            add_label(&dataset, &label)?;
+            println!("{}", serde_json::to_string(&label)?);
+        }
+        Command::PreOutreach { contact, dataset } => {
+            let dataset = resolve_dataset(&root, dataset.as_deref())?;
+            let (dir, cases) = pre_outreach(&dataset, contact)?;
+            println!("{cases} cases written to {}", dir.display());
+        }
         Command::Show { case_id, dataset } => {
             let dataset = resolve_dataset(&root, dataset.as_deref())?;
             println!("{}", show(&dataset, case_id)?);
@@ -283,10 +354,15 @@ async fn main() -> Result<()> {
         Command::Sample {
             per_stratum,
             seed,
+            contact,
+            blind,
             dataset,
         } => {
             let dataset = resolve_dataset(&root, dataset.as_deref())?;
-            println!("{}", sample(&dataset, per_stratum, seed)?.display());
+            println!(
+                "{}",
+                sample(&dataset, per_stratum, seed, contact, blind)?.display()
+            );
         }
     }
     Ok(())

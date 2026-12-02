@@ -49,7 +49,7 @@ const CLAIM_JOB_SQL: &str = "SELECT j.id,j.message_id,j.trigger,j.attempts,j.arr
                  j.trigger NOT LIKE 'revisit:event_ended:%',j.available_at,j.id LIMIT 1";
 
 /// The claim's lane, from a prefix on its kind: `batch:` takes only the
-/// work the batch lane may take (a background triage nobody is waiting on:
+/// work the batch lane may take (a background triage, when batching is on:
 /// not foreground, not a person's `manual:` request or `correction:`, not a
 /// revisit, not an archive access check), `live:` everything else, and no prefix both, as
 /// before there were two lanes. The batch lane's jobs are the ones it can
@@ -7206,7 +7206,7 @@ mod tests {
     #[test]
     fn batch_and_live_claims_split_background_triage_from_everything_else() {
         let store = fixture();
-        // Background triage nobody waits on: the batch lane's.
+        // Background triage: the batch lane's, when batching is on.
         store
             .enqueue_agent_triage(1, 1, "migration", false)
             .unwrap();

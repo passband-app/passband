@@ -461,7 +461,7 @@ impl<S: Store + 'static, C: CredentialStore + 'static + ?Sized> SyncEngine<S, C>
     }
 
     /// The batcher, while background investigations go through the batch
-    /// API: configured on (`agent.batch_background`, the default), an
+    /// API: configured on (`agent.batch_background`, off by default), an
     /// Anthropic Messages endpoint to batch against, and no endpoint has
     /// refused a batch this run. `None` sends background work through the
     /// live pass, as before batching existed.

@@ -14319,6 +14319,11 @@ Q0/00yfa39rgtJLa0DnOoA==
                 max_wait: Duration::from_secs(30),
             },
         );
+        assert!(
+            engine.background_batcher().is_none(),
+            "off by default: a first load must never wait on a batch"
+        );
+        engine.config.triage.agent.batch_background = true;
         assert!(engine.background_batcher().is_some());
         assert!(
             store.external_agent_decision(account, id).is_err(),
@@ -14426,6 +14431,7 @@ Q0/00yfa39rgtJLa0DnOoA==
                 max_wait: Duration::from_secs(30),
             },
         );
+        engine.config.triage.agent.batch_background = true;
         assert!(engine.agent_batch_pass().await);
         assert_eq!(sync_calls.load(Ordering::Relaxed), 0, "no burst");
         assert!(engine.background_batcher().is_none(), "batching is off");

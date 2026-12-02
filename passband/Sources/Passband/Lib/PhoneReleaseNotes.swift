@@ -103,6 +103,20 @@ struct PhoneReleaseNote: VersionedNote, Identifiable, Sendable {
 enum PhoneReleaseNotes {
     /// THE TABLE. Newest first, and the only place a phone note is written.
     static let all: [PhoneReleaseNote] = [
+        // QUIET: the owner asked for no What's New on the phone this time.
+        PhoneReleaseNote(
+            version: "0.0.17",
+            date: "2026-12-02",
+            headline: "The Visual Update",
+            features: [],
+            also: [
+                PhoneAside("Meet your new Home"),
+                PhoneAside("A new icon"),
+                PhoneAside("People in your Contacts show their photo"),
+                PhoneAside("More companies have a logo beside their mail"),
+                PhoneAside("Bug fixes"),
+            ],
+            quiet: true),
         // QUIET, like the Mac's 0.0.21: recorded, never walked.
         PhoneReleaseNote(
             version: "0.0.16",

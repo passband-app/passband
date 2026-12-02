@@ -275,7 +275,7 @@ enum ReleaseNotes {
         // is closed.
         ReleaseNote(
             version: "0.0.22",
-            date: "2026-12-01",
+            date: "2026-12-02",
             headline: "The Visual Update",
             items: [
                 ReleaseItem(

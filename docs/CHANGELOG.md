@@ -12,7 +12,7 @@ updates itself, the phone comes through TestFlight, and the daemon is
 rolled onto hosted accounts or pulled as an image on a self-host box,
 so every note says which one it landed in.
 
-## 0.0.22 (2026-12-01)
+## 0.0.22 (2026-12-02)
 
 The Visual Update
 

@@ -192,7 +192,7 @@ private struct MobileShell: View {
     /// is more than the type checker will solve in a sitting.
     private var routed: some View {
         TabView(selection: $tab) {
-            Tab("Sitrep", systemImage: MainView.sitrep.symbol, value: MobileTab.sitrep) {
+            Tab("Home", systemImage: MainView.sitrep.symbol, value: MobileTab.sitrep) {
                 NavigationStack {
                     MobileSitrepView(showAuth: $showAuth)
                         .threadDestination(root: true)
@@ -202,7 +202,7 @@ private struct MobileShell: View {
             }
             // Only while this mailbox has the Calendar page (the `calendar`
             // hidden feature, which the daemon reports as `timeline`): off,
-            // the bar is Sitrep and Mail, as it was before the calendar.
+            // the bar is Home and Mail, as it was before the calendar.
             if store.calendarPageAvailable {
                 Tab("Calendar", systemImage: "calendar", value: MobileTab.calendar) {
                     NavigationStack {

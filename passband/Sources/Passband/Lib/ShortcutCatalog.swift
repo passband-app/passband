@@ -32,7 +32,7 @@ enum ShortcutCatalog {
 
     static let groups: [Group] = [
         Group(
-            title: "Sitrep & inbox",
+            title: "Home & inbox",
             items: [
                 Item(["j", "k"], "move selection"),
                 Item(["Enter"], "open thread"),
@@ -76,7 +76,7 @@ enum ShortcutCatalog {
             title: "Navigate",
             items: [
                 // Rules and Groups are Settings panes; their digits still open them.
-                Item(["1", "2", "3", "4", "5"], "sitrep · emails · auth · rules · groups"),
+                Item(["1", "2", "3", "4", "5"], "home · emails · auth · rules · groups"),
                 Item(["⌘["], "back"),
                 Item(["⌘]"], "forward"),
                 Item(["a"], "browse all mail"),
@@ -126,7 +126,7 @@ enum ShortcutCatalog {
     /// The Navigate digits while the calendar is offered: Calendar is 2 and
     /// every later page one higher (`CalendarGate.numbered`).
     static let calendarDigits = Item(
-        ["1", "2", "3", "4", "5", "6"], "sitrep · calendar · emails · auth · rules · groups")
+        ["1", "2", "3", "4", "5", "6"], "home · calendar · emails · auth · rules · groups")
 
     /// The table as the `?` overlay draws it for one account: exactly
     /// `groups` while the calendar is not offered, and with the calendar in

@@ -552,16 +552,50 @@ a tracking number, with no code per store.
   for an unknown carrier or status would otherwise hide the order and leave
   nothing. An Amazon box covers its order through its tracker link even when
   its record carries a TBA number.
+- **A platform address and its store's own domain can be one store.** Many of
+  a Shopify shop's order mails carry an order link,
+  `https://<domain>/<shop id>/orders/<token>`, and the shop id is also in its
+  platform address (`store+<shop id>@`). `shop_links` reads it. Names and
+  order numbers prove nothing here, and another sender's mail cannot prove it
+  is this card's store, whatever it links to.
+  - A row VOUCHES for a shop when its own mail names that one and no other, so
+    two shops on one domain, or a stray link beside the real one, leave the
+    rows apart. A link on the platform's own domain names no store.
+  - A tracked package of the other sender covers the card when the CARD
+    vouches. The package's mail must authenticate and print the order, as
+    above, and a package whose links name only another shop on that domain
+    does not cover it.
+  - With no tracking number on either side, the two order rows become the
+    platform's one when EACH vouches. The joined row is cleared only when
+    every row it replaces was, so clearing a duplicate never hides the kept
+    one.
+  - Retiring a visible order card whose package the owner had cleared takes
+    the purchase off the rail: clearing its package clears the purchase. Newer
+    mail or a carrier update brings the package back.
+  - Two companies, two shops, and freemail addresses are never one store. A
+    rebuild of an order row also rebuilds that order's rows under every other
+    scope.
 - The row shows the carrier any of its mail named (else `unknown`), links
   nowhere (mail links are untrusted), is sold by the model's merchant or the
   sender's display name, and is never polled (its key holds a `:`).
 
 Known gaps, for the model identity check that will sit on top: a mail printing
-an invoice number below the order number keys a second card; a store that
-confirms from its own domain and ships through Shopify is two scopes; an order
-shipped in parts retires its card when the first box ships. Backfill:
-`migrate::project_order_fallbacks`, marker `order_fallbacks_projected`, after
-the Amazon and eBay passes. Only decisions that stored order numbers can key.
+an invoice number below the order number keys a second card; a platform and a
+store whose mail has no order link stay two cards; an order shipped in parts
+retires its card when the first box ships; mail without a tracking number that
+comes after a package covers its order (a "Delivered") updates nothing, because
+it may be about another box of the order; an order card that comes back after
+being covered or joined has lost its cleared state. Vouching trusts the link's
+whole organisation domain, and reads every link in the row's mail, including
+text a customer or a quoted message put there. A company's package mail with
+no order link covers every vouching card with its order number, even two
+shops' on one domain. A join reads only the cleared state, so a row hidden
+for silence counts as visible and can bring a cleared order back once.
+
+Backfill: `migrate::project_order_fallbacks`,
+marker `order_fallbacks_projected_v2` (`_v2` reran it for the cross-scope
+rule), after the Amazon and eBay passes. Only decisions that stored order
+numbers can key.
 
 ### Packages the owner sent are not shipments
 

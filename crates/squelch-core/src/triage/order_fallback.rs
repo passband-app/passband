@@ -22,6 +22,7 @@
 //! the smallest key, so the same set of numbers always picks the same order.
 use crate::triage::text::rx;
 use regex::Regex;
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 /// The prefix every order key carries in `shipments.tracking_number`. Like the
@@ -31,6 +32,9 @@ pub const KEY_PREFIX: &str = "order:";
 
 /// Sending domains that carry many unrelated stores' mail.
 const RELAY_DOMAINS: &[&str] = &["shopifyemail.com"];
+
+/// Organisation domains that are the platform itself, never a store's own.
+const PLATFORM_DOMAINS: &[&str] = &["shopify.com", "shopifyemail.com", "shop.app"];
 
 /// Is this a key [`key`] minted?
 pub fn is_key(number: &str) -> bool {
@@ -52,6 +56,86 @@ pub fn order_scope(from_addr: &str, auth_pass: Option<bool>) -> Option<String> {
 /// The row key for one order of one sender.
 pub fn key(scope: &str, order_key: &str) -> String {
     format!("{KEY_PREFIX}{scope}:{order_key}")
+}
+
+/// The order half of a row key [`key`] minted.
+pub fn order_of(row_key: &str) -> Option<&str> {
+    row_key
+        .strip_prefix(KEY_PREFIX)?
+        .rsplit_once(':')
+        .map(|(_, order)| order)
+}
+
+/// One shop on a platform and the domain it sells from: what an order link
+/// `https://<domain>/<shop id>/orders/<token>` says.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Shop {
+    /// The link host's organisation domain, as in a sender scope.
+    pub domain: String,
+    /// The platform's id for the shop, as in `store+<id>@t.shopifyemail.com`.
+    pub id: String,
+}
+
+/// The shop two order rows would have to share for their senders to be one
+/// store: one row's scope is a shop's platform address, the other's a company
+/// domain. Only the question; a mail's [`shop_links`] answer it. `None` for
+/// two companies, two shops, and any other full-address scope (freemail).
+pub fn shop_between(a: &str, b: &str) -> Option<Shop> {
+    let scope = |row_key: &str| {
+        let (scope, _) = row_key.strip_prefix(KEY_PREFIX)?.rsplit_once(':')?;
+        Some(scope.to_string())
+    };
+    let shop_id = |scope: &str| {
+        let (local, domain) = scope.rsplit_once('@')?;
+        let relay = RELAY_DOMAINS
+            .iter()
+            .any(|relay| domain == *relay || domain.ends_with(&format!(".{relay}")));
+        let id = local.strip_prefix("store+")?;
+        (relay && is_shop_id(id)).then(|| id.to_string())
+    };
+    let (a, b) = (scope(a)?, scope(b)?);
+    let shop = |platform: &str, company: &str| {
+        (!company.contains('@')).then_some(())?;
+        Some(Shop {
+            domain: company.to_string(),
+            id: shop_id(platform)?,
+        })
+    };
+    shop(&a, &b).or_else(|| shop(&b, &a))
+}
+
+fn is_shop_id(id: &str) -> bool {
+    (5..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The shops a mail's order links name. Read for a ROW'S own mail, whose
+/// sender is the row's: another sender's mail can link to anything. It trusts
+/// the link's whole organisation domain, and it does not know who wrote the
+/// text around the link, so the caller wants one shop across the whole row.
+pub fn shop_links(text: &str, html: &str) -> BTreeSet<Shop> {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| rx(r#"https?://[^\s"'<>()\[\]]+"#));
+    [text, html]
+        .into_iter()
+        .flat_map(|part| link.find_iter(part))
+        .filter_map(|m| {
+            let url = url::Url::parse(m.as_str()).ok()?;
+            if url.scheme() != "https" {
+                return None;
+            }
+            let mut path = url.path_segments()?;
+            let (id, orders, token) = (path.next()?, path.next()?, path.next()?);
+            let token_ok = token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit());
+            if !is_shop_id(id) || orders != "orders" || !token_ok {
+                return None;
+            }
+            let domain = super::ghost::organisation_domain(url.host_str()?)?;
+            (!PLATFORM_DOMAINS.contains(&domain.as_str())).then(|| Shop {
+                domain,
+                id: id.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// Can this order key identify an order? Four characters at least, one of
@@ -121,6 +205,73 @@ mod tests {
         assert_eq!(k, "order:example.com:4600000017");
         assert!(is_key(&k));
         assert!(!is_key("ebay:1:2"));
+    }
+
+    #[test]
+    fn an_order_key_reads_back_out_of_its_row_key() {
+        let k = key("store+111111@t.shopifyemail.com", "AC26000017");
+        assert_eq!(order_of(&k), Some("AC26000017"));
+        assert_eq!(order_of("ebay:1:2"), None);
+        assert_eq!(order_of("1Z999AA10123456784"), None);
+    }
+
+    #[test]
+    fn only_a_shops_address_and_a_company_domain_can_be_one_store() {
+        let of = |scope: &str| key(scope, "1001");
+        let shop = of("store+111111@t.shopifyemail.com");
+        let acme = Some(Shop {
+            domain: "example.com".into(),
+            id: "111111".into(),
+        });
+        assert_eq!(shop_between(&shop, &of("example.com")), acme);
+        assert_eq!(shop_between(&of("example.com"), &shop), acme);
+        for (a, b) in [
+            (of("example.com"), of("example.net")),
+            (shop.clone(), of("store+222222@t.shopifyemail.com")),
+            (shop.clone(), of("acme@gmail.com")),
+            (of("store+111111@notshopifyemail.com"), of("example.com")),
+            (of("news@t.shopifyemail.com"), of("example.com")),
+            (shop.clone(), "1Z999AA10123456784".to_string()),
+        ] {
+            assert_eq!(shop_between(&a, &b), None, "{a} {b}");
+            assert_eq!(shop_between(&b, &a), None, "{b} {a}");
+        }
+    }
+
+    #[test]
+    fn an_order_link_names_the_shop_and_its_domain() {
+        const TOKEN: &str = "00112233445566778899aabbccddeeff";
+        let found = |text: &str, html: &str| -> Vec<(String, String)> {
+            shop_links(text, html)
+                .into_iter()
+                .map(|s| (s.domain, s.id))
+                .collect()
+        };
+        let link = format!("https://shop.example.com/111111/orders/{TOKEN}/authenticate?key=x");
+        let one = [("example.com".to_string(), "111111".to_string())];
+        assert_eq!(found(&format!("View your order ( {link} )"), ""), one);
+        assert_eq!(found("", &format!("<a href=\"{link}\">View</a>")), one);
+        for not in [
+            format!("http://example.com/111111/orders/{TOKEN}"),
+            format!("https://example.com/shop/orders/{TOKEN}"),
+            format!("https://example.com/111111/pages/{TOKEN}"),
+            "https://example.com/111111/orders/1001".to_string(),
+            format!("https://example.com/x/111111/orders/{TOKEN}"),
+            format!("https://click.example.net/?u=https://example.com/111111/orders/{TOKEN}"),
+            format!("http://click.example.net/?u=https://example.com/111111/orders/{TOKEN}"),
+            format!("https://checkout.shopify.com/111111/orders/{TOKEN}"),
+            format!("example.com/111111/orders/{TOKEN}"),
+        ] {
+            assert!(found(&not, "").is_empty(), "{not}");
+        }
+        assert_eq!(
+            found(
+                &format!("https://example.com@evil.example.net/111111/orders/{TOKEN}"),
+                ""
+            ),
+            [("example.net".to_string(), "111111".to_string())],
+            "the host, not the user name before it"
+        );
     }
 
     #[test]

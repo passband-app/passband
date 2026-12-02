@@ -1993,8 +1993,11 @@ fn project_ebay_packages(conn: &Connection) {
 }
 
 /// The `app_settings` key marking an account whose stored trackless
-/// decisions have been projected by order ([`project_order_fallbacks`]).
-pub(super) const ORDER_FALLBACKS_KEY: &str = "order_fallbacks_projected";
+/// decisions have been projected by order ([`project_order_fallbacks`]). `_v2`
+/// runs the pass once more where the first one already ran, so an order card
+/// another sender's package now covers is retired, and a platform's and its
+/// store's rows for one order become one.
+pub(super) const ORDER_FALLBACKS_KEY: &str = "order_fallbacks_projected_v2";
 
 /// ONE-TIME: put every order the stored decisions describe without a carrier
 /// number or a store package id on the Shipments rail, keyed by sender and

@@ -331,7 +331,7 @@ Passband is on iPhone too, in alpha on TestFlight:
 /// the same reason. Their `alt` is empty: the line beside each says it all, so
 /// a blocked image leaves a short gap rather than a stray word.
 const TEASER: [(&str, &str); 4] = [
-    ("email-sitrep", "A sitrep, not a pile"),
+    ("email-sitrep", "What needs you, up front"),
     ("email-box", "Packages, bills and receipts, filed"),
     ("email-wind", "Unsubscribe that actually works"),
     ("email-key", "Sign-in codes that come to you"),

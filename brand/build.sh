@@ -189,7 +189,7 @@ if [ "$install" -eq 1 ]; then
   cp svg/mark-frost.svg                 "$site/mark-foot.svg"
   cp svg/mark-frost-on-dark.svg         "$site/mark-foot-on-dark.svg"
   echo "installed into passband-site/ (re-render the social card: ./brand/og/build.sh)"
-  echo "not automatic: the signup masthead's inline mark in crates/squelch-control/src/pages.rs"
+  echo "not automatic: the signup masthead's inline mark in crates/squelch-control/src/pages.rs, and crates/squelch-mcp/src/draft_card.html"
 fi
 
 # ---- install for the app -------------------------------------------------------
@@ -197,18 +197,24 @@ fi
 # surface can change in its own reviewed step.
 if [ "$install_app" -eq 1 ]; then
   rsync -a --delete icon/Passband.icon/ ../passband/Passband.icon/
-  echo "installed passband/Passband.icon"
+  # The mark in the first-run intro and the iPhone ad, for light and dark.
+  cp png/mark-512.png ../passband/Sources/Passband/Resources/Brand/passband-mark.png
+  cp png/mark-512.png ../passband/Sources/Passband/Resources/Brand/passband-mark-light.png
+  echo "installed passband/Passband.icon and Resources/Brand"
 fi
 
 # ---- install for email ------------------------------------------------------------
-# Separate from --install: the email templates set the mark's size in their
-# markup for the old 1024x557 mark, so these copies need the templates' width
-# and height updated to 3:2 in the same change.
+# Separate from --install, so each surface can change in its own reviewed step.
+# Both files keep the old mark's 512x279 canvas: mail already sent, and servers
+# not yet updated, draw them in a 45x24 slot, which would squash a 3:2 image.
+# The envelope fills the height, at the left, and the rest is clear.
 if [ "$install_email" -eq 1 ]; then
   site=../passband-site
   # No mail client renders SVG. The mark reads on light and dark mail alike,
   # so both published names carry it.
-  cp png/mark-512.png "$site/mark.png"
-  cp png/mark-512.png "$site/mark-light.png"
-  echo "installed passband-site/mark.png and mark-light.png (update the templates' img sizes to 3:2)"
+  ffmpeg -v error -y -i png/mark-1024.png \
+    -vf "scale=-1:279:flags=lanczos,format=rgba,pad=512:279:0:0:color=black@0" \
+    -frames:v 1 -update 1 "$site/mark.png"
+  cp "$site/mark.png" "$site/mark-light.png"
+  echo "installed passband-site/mark.png and mark-light.png"
 fi

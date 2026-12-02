@@ -126,7 +126,6 @@ enum ReplayIconNames {
         "video.fill",
         "wand.and.sparkles",
         "wand.and.stars",
-        "waveform",
         "waveform.path.ecg",
         "wifi.exclamationmark",
         "wind",

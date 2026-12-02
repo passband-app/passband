@@ -235,16 +235,19 @@ copies.
 | `passband-site/mark-foot.svg` | `svg/mark-frost.svg` | the site footer |
 | `passband-site/mark-foot-on-dark.svg` | `svg/mark-frost-on-dark.svg` | the site footer on dark |
 | `passband/Passband.icon/` (`--install-app`) | `icon/Passband.icon/` | the app icon, Mac and iOS (replaced whole) |
-| `passband-site/mark.png` (`--install-email`) | `png/mark-512.png` | email. No mail client renders SVG |
-| `passband-site/mark-light.png` (`--install-email`) | `png/mark-512.png` | the name the current invite email uses; the new mark reads on light and dark |
+| `passband/Sources/Passband/Resources/Brand/passband-mark*.png` (`--install-app`) | `png/mark-512.png` | the app's first-run intro and iPhone ad, light and dark |
+| `passband-site/mark.png` (`--install-email`) | `png/mark-1024.png`, padded | email. No mail client renders SVG |
+| `passband-site/mark-light.png` (`--install-email`) | `png/mark-1024.png`, padded | the name the invite email uses; the new mark reads on light and dark |
 
-The email copies are a separate step because the email templates size the
-mark for the old 1024x557 mark: install them in the same change that sets the
-templates' image sizes to 3:2.
+The email copies keep the old mark's 512x279 canvas, with the envelope at the
+left and the rest clear. Mail already sent draws them in a 45x24 slot, which
+would squash a 3:2 image. Do not change the canvas.
 
-Not automatic: the signup masthead in `crates/squelch-control/src/pages.rs`
-(`MARK`) inlines a single-colour mark, because those pages serve under
-`default-src 'none'`. Paste `svg/mark-stamp.svg`'s two paths there by hand.
+Not automatic: the mark drawn into markup in
+`crates/squelch-control/src/pages.rs` (`MARK`, whose pages serve under
+`default-src 'none'`) and `crates/squelch-mcp/src/draft_card.html`. Paste
+`svg/mark-stamp.svg`'s paths into both. `inline_marks_are_the_brands` in
+`pages.rs` fails until they match.
 
 The site's social card is separate: `og/` renders `passband-site/og.png` from
 the site's copy of `mark.svg` (`./brand/og/build.sh`). Link unfurlers cache

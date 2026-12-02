@@ -346,9 +346,10 @@ const ASSET_ORIGIN: &str = "https://passband.app";
 /// tradeoff is that a self-hoster's recipients fetch an image from us, which is
 /// part of why the wordmark beside it is live text — see [`html_body`].
 ///
-/// The groundless mark in its LIT ramps, because the email is dark like the
-/// landing page. The 512px asset is deliberately larger than the 45px it
-/// renders at, because mail reaches retina screens.
+/// The envelope is at the left of a 512x279 canvas, the old mark's, with
+/// nothing to its right. Mail already sent asks for that shape (45x24), and the
+/// new mark's own shape would be squashed in it. It is deliberately larger than
+/// it renders, because mail reaches retina screens.
 const MARK_URL: &str = "https://passband.app/mark-light.png";
 
 /// The HTML part. Everything interpolated is escaped, including values this
@@ -389,7 +390,7 @@ fn html_body(code: &str, signup_url: &str) -> String {
         r##"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#090D16" style="background: #090D16;"><tr><td align="left" style="padding: 40px 28px 48px;">
 <div style="max-width: 28rem; font: 16px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #A8B4C4;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 40px;"><tr>
-<td style="padding-right: 10px;"><img src="{mark}" alt="" width="45" height="24" style="display: block; border: 0;"></td>
+<td style="padding-right: 2px;"><img src="{mark}" alt="" width="45" height="24" style="display: block; border: 0;"></td>
 <td style="font: 500 22px/1 Newsreader, Georgia, 'Times New Roman', serif; color: #E9EEF5; vertical-align: middle;">Passband</td>
 </tr></table>
 <p style="font: 500 34px/1.08 Newsreader, Georgia, 'Times New Roman', serif; letter-spacing: -0.01em; color: #E9EEF5; margin: 0 0 12px;">You're off the waitlist</p>

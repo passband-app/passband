@@ -7,6 +7,15 @@
         <title>Passband</title>
         <link>https://passband.app/appcast.xml</link>
         <item>
+            <title>0.0.22</title>
+            <pubDate>Wed, 02 Dec 2026 20:54:17 +0000</pubDate>
+            <sparkle:version>3188</sparkle:version>
+            <sparkle:shortVersionString>0.0.22</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://passband.app/download/Passband-0.0.22.zip" length="10280837" type="application/octet-stream" sparkle:edSignature="8EbB6eTngDRds1c5gFJU6RFUPjBvTxON5u5g018oojTHdQMx02aVba1boKMIF4RGvOCIkw6UWEXnsAnoDY67BA=="/>
+        </item>
+        <item>
             <title>0.0.21</title>
             <pubDate>Fri, 20 Nov 2026 00:37:51 +0000</pubDate>
             <sparkle:version>3090</sparkle:version>
@@ -23,15 +32,6 @@
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://passband.app/download/Passband-0.0.20.zip" length="10008967" type="application/octet-stream" sparkle:edSignature="1wvcXQBY+PCAFHWeYDVdKklUCwnKvzK6cTgl+CpDe3a4lSgzJ6ghYlAg5Q4ZL+VDlDoER86y85Bm4Vf2g8cYCg=="/>
-        </item>
-        <item>
-            <title>0.0.19</title>
-            <pubDate>Wed, 04 Nov 2026 22:58:51 +0000</pubDate>
-            <sparkle:version>2661</sparkle:version>
-            <sparkle:shortVersionString>0.0.19</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://passband.app/download/Passband-0.0.19.zip" length="9629696" type="application/octet-stream" sparkle:edSignature="WkR23Zbf+/uH+dezbN15LFYOtKShWGBGQt9OPkKC9N4j0YJjUbP+nikPiKvF2RDbUJQoTbhPL5F2IlKP5Op5CA=="/>
         </item>
     </channel>
 </rss>

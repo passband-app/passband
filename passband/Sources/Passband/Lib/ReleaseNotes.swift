@@ -81,6 +81,7 @@ enum ReleaseVignette: String, CaseIterable, Sendable {
     case loginCode, agentWrite, smartUnsubscribe
     case smartClear, autoTranslate, archiveSearch, autoDone
     case calendar, eventReminder, outlookSignIn
+    case home, appIcon, contactPhotos
     /// Not a drawn scene: the agent ad's own conversation, live.
     case agentSession
 }
@@ -270,6 +271,33 @@ struct ReleaseCatchUp: Sendable, Equatable {
 enum ReleaseNotes {
     /// THE TABLE. Newest first, and the only place a release note is written.
     static let all: [ReleaseNote] = [
+        // Contact photos go last: the system asks about Contacts once the card
+        // is closed.
+        ReleaseNote(
+            version: "0.0.22",
+            date: "2026-12-02",
+            headline: "The Visual Update",
+            items: [
+                ReleaseItem(
+                    .app, "Meet your new Home",
+                    detail:
+                        "The sitrep is now called Home. Your mail comes first, with your calendar, packages, bills and receipts beside it",
+                    symbol: "house", vignette: .home),
+                ReleaseItem(
+                    .app, "A new icon",
+                    detail: "Look for the envelope in your Dock",
+                    symbol: "envelope", vignette: .appIcon),
+                ReleaseItem(
+                    .app, "See your contacts' photos",
+                    detail: "Allow access to Contacts to see photos next to mail from people you know. Contacts stay on your Mac",
+                    symbol: "person.crop.circle", vignette: .contactPhotos),
+                ReleaseItem(.app, "A new dark mode in charcoal and steel"),
+                ReleaseItem(.app, "More companies show their logos"),
+                ReleaseItem(.app, "In chat view, the To line over your messages sits on the right"),
+                ReleaseItem(.app, "Usage no longer shows AI costs on hosted accounts"),
+                ReleaseItem(.app, "UI improvements"),
+                ReleaseItem(.app, "Bug fixes"),
+            ]),
         // QUIET: retention work, each piece introduces itself, no card.
         ReleaseNote(
             version: "0.0.21",

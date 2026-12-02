@@ -6,8 +6,9 @@
 // there is the one the app icon can never say: who the mail is from.
 //
 // The artwork is the reader's own `Avatar`, rendered off-screen, which is the
-// whole reason this file is short: a service sender resolves to its domain
-// logo, a human correspondent to initials over a deterministic colour. THAT
+// whole reason this file is short: somebody in Contacts wears their photo, a
+// service sender its domain logo, and anybody else initials over a
+// deterministic colour. THAT
 // SPLIT IS THE PRIVACY RULE (see SenderIdentity), not a style choice — the
 // human correspondent graph must not leave the device, so a person's tile is
 // drawn locally and only a brand's is fetched.
@@ -86,8 +87,9 @@ enum NotificationIcon {
         for url in urls { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Fetch this sender's domain logo for the NEXT banner. Fire and forget, on
-    /// purpose — see the header. Only ever for a service sender:
+    /// Load this sender's contact photo, and fetch their domain logo, for the
+    /// NEXT banner. Fire and forget, on purpose (see the header). The photo is
+    /// local. The fetch is only ever for a service sender:
     /// `eligibleFaviconDomain` answers nil for a human, and that nil is the
     /// privacy rule rather than an optimisation.
     ///
@@ -95,6 +97,7 @@ enum NotificationIcon {
     /// with a "no icon" answer remembered for a week, so a brand already on screen costs
     /// nothing and a logo-less domain is not re-asked per email.
     static func warm(_ sender: String) {
+        Task { _ = await ContactPhotos.shared.load(sender) }
         guard let domain = SenderCache.resolved(sender).faviconDomain,
             FaviconLoader.shared.cached(domain) == nil,
             FaviconCache.shared.verdict(domain) != .failed,
@@ -126,7 +129,10 @@ enum NotificationIcon {
     /// them against the injected `colorScheme` and not the process appearance.)
     private static func render(_ sender: String) -> Data? {
         let resolved = SenderCache.resolved(sender)
-        let key = "\(sender)|\(resolved.faviconDomain.flatMap(FaviconLoader.shared.cached) != nil)"
+        let photos = ContactPhotos.shared
+        let face = photos.cached(sender) != nil ? photos.generation : nil
+        let logo = resolved.faviconDomain.flatMap(FaviconLoader.shared.cached) != nil
+        let key = "\(sender)|\(logo)|\(face.map(String.init) ?? "")"
         if let hit = memo.get(key) { return hit }
 
         let renderer = ImageRenderer(

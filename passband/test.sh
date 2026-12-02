@@ -697,6 +697,17 @@ run_suite sender-identity \
   Sources/Passband/Lib/SenderIdentity.swift \
   Tests/SenderIdentityTests.swift
 
+# Whose photo a sender may wear: an exact address, never a name, and never one
+# that two faces share. On invented cards; the machine's Contacts are not read.
+run_suite contact-photo-lookup \
+  Sources/Passband/Model/SubjectText.swift \
+  Sources/Passband/Model/WireTypes.swift \
+  Sources/Passband/Lib/Format.swift \
+  Sources/Passband/Lib/AsyncMemo.swift \
+  Sources/Passband/Lib/SenderIdentity.swift \
+  Sources/Passband/Lib/ContactPhotoLookup.swift \
+  Tests/ContactPhotoLookupTests.swift
+
 # The keymap's two-pass dispatch, which is what makes `E` (done + next) a
 # different verb from `e` (done) instead of the same one shouted — and what
 # makes a declining guard spelled only "e" quietly lose the shifted key to an

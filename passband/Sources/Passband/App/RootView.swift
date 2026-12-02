@@ -273,6 +273,13 @@ private struct ShellWatchers: View {
                     // The agent-door ad waits out both: it checks for them.
                     AgentNudge.shared.askIfEarned(store: store)
                 }
+                if new != nil {
+                    // Last: whatever else has this launch's moment keeps it,
+                    // and a later poll or launch asks instead.
+                    ContactPhotos.shared.start(
+                        mayAsk: !DefaultMailApp.holdsCardsThisLaunch
+                            && !AgentNudge.othersShowing(store) && !AgentNudge.shared.showingNudge)
+                }
             }
     }
 }

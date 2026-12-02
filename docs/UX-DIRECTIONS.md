@@ -205,8 +205,12 @@ comments, wire-level enum values, and API paths are exempt.
   band. Escalating visual weight still ramps for multi-day/week items; fresh open
   rows read calm and show the plain relative time. New rows never carry it;
   Standing rows keep their deadline chip.
-- **Sender avatars are local initials for humans; favicons for services and
-  companies (privacy).** By default avatars are derived locally: initials from
+- **Sender avatars: a photo from Contacts, then a favicon for services and
+  companies, then initials (privacy).** A sender in the user's own Contacts wears
+  their photo from there, once the user allows it. It is read on the device and
+  matched by exact address, never by display name, which the sender chooses. An
+  address on two cards with photos matches neither
+  (`ContactPhotoLookup.swift`). Everybody else's avatar is derived locally: initials from
   the display name (fallback: the address local-part) over a deterministic,
   theme-aware color hashed from the address. **A human correspondent's domain
   must never be looked up** (no Gravatar, no favicon), because that would leak

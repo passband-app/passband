@@ -12,6 +12,22 @@ updates itself, the phone comes through TestFlight, and the daemon is
 rolled onto hosted accounts or pulled as an image on a self-host box,
 so every note says which one it landed in.
 
+## 0.0.22 (2026-12-02)
+
+The Visual Update
+
+### Mac
+
+- **Meet your new Home.** The sitrep is now called Home. Your mail comes first, with your calendar, packages, bills and receipts beside it
+- **A new icon.** Look for the envelope in your Dock
+- **See your contacts' photos.** Allow access to Contacts to see photos next to mail from people you know. Contacts stay on your Mac
+- A new dark mode in charcoal and steel
+- More companies show their logos
+- In chat view, the To line over your messages sits on the right
+- Usage no longer shows AI costs on hosted accounts
+- UI improvements
+- Bug fixes
+
 ## 0.0.21 (2026-11-19)
 
 Retention Update

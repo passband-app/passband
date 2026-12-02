@@ -9,7 +9,8 @@
 // goes out exactly as before, with the app icon.
 //
 // THE PRIVACY RULE IS THE APP'S (see SenderIdentity and the Mac's
-// NotificationIcon): a service sender's tile is its domain logo, fetched from
+// NotificationIcon): somebody in Contacts wears their photo from there, read on
+// the phone; a service sender's tile is its domain logo, fetched from
 // the icon service; a human correspondent's is initials drawn here, and their
 // domain never leaves the phone. `eligibleFaviconDomain` answers nil for a
 // person, and that nil is the whole rule.
@@ -111,12 +112,25 @@ enum SenderAvatar {
         return (try? content.updating(from: intent)) ?? content
     }
 
-    /// PNG bytes for the sender's tile: the brand's logo on white when the
+    /// PNG bytes for the sender's tile: their photo from Contacts when they have
+    /// one, then the brand's logo on white when the
     /// sender is a service and the logo arrives in time, otherwise initials on
     /// the sender's palette colour (the light pair, as the Mac's tile is: the
     /// image is baked once and outlives the appearance it was posted under).
     static func tile(for sender: String) async -> Data? {
         let resolved = SenderID.resolve(sender)
+        if let data = ContactPhotoLookup.photo(address: resolved.address),
+            let photo = UIImage(data: data), photo.size.width > 0, photo.size.height > 0
+        {
+            return render { rect in
+                // Fill the square, cropping the long side evenly.
+                let scale = max(rect.width / photo.size.width, rect.height / photo.size.height)
+                let size = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+                photo.draw(in: CGRect(
+                    x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                    width: size.width, height: size.height))
+            }
+        }
         if let domain = resolved.faviconDomain, let logo = await logo(domain) {
             return render { rect in
                 UIColor.white.setFill()

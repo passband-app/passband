@@ -33,6 +33,9 @@ extension ReleaseVignette {
         case .calendar: CalendarScene.self
         case .eventReminder: EventReminderScene.self
         case .outlookSignIn: OutlookSignInScene.self
+        case .home: HomeScene.self
+        case .appIcon: AppIconScene.self
+        case .contactPhotos: ContactPhotosScene.self
         case .agentSession: nil
         }
     }

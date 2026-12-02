@@ -834,7 +834,7 @@ struct RoutedHost<Content: View>: View {
         // contexts above this one, so their Esc wins while they're up and this
         // fires only from the bare list.
         .keyBindings(.modal, [
-            KeyBinding("Escape", "back to sitrep") {
+            KeyBinding("Escape", "back to home") {
                 // The month's own levels (an item's detail, a day opened in
                 // place of the grid) close first. Asked here rather than
                 // bound by the page: two Escapes in one context would be

@@ -64,7 +64,7 @@ enum MainView: String, Sendable, Hashable, CaseIterable {
     static let bottomViews: [MainView] = [.usage, .settings]
 
     /// THE NUMBER KEYS AS THEY ARE RIGHT NOW: `mainViews`, with Calendar
-    /// second while it is offered (Sitrep 1, Calendar 2, Emails 3 and every
+    /// second while it is offered (Home 1, Calendar 2, Emails 3 and every
     /// later page one higher), and exactly `mainViews` while it is not, so
     /// the gate being closed renumbers nobody. The rule is
     /// `CalendarGate.numbered`. ⇧C opens the calendar as well, as it did
@@ -89,7 +89,7 @@ enum MainView: String, Sendable, Hashable, CaseIterable {
 
     var label: String {
         switch self {
-        case .sitrep: "Sitrep"
+        case .sitrep: "Home"
         case .calendar: "Calendar"
         case .emails: "Emails"
         case .auth: "Auth"

@@ -100,7 +100,7 @@ struct UsageView: View {
         .keyBindings(
             .modal,
             [
-                KeyBinding("Escape", "back to sitrep") { store.setView(.sitrep) }
+                KeyBinding("Escape", "back to home") { store.setView(.sitrep) }
             ])
     }
 

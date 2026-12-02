@@ -24,7 +24,7 @@
 // person:
 //   * no em dashes or en dashes (a model that reads them writes them)
 //   * say what the person presses and what happens, in the app's own words:
-//     "For your eyes", "Sitrep", "done". Never the code's: no tiers, no FYE,
+//     "For your eyes", "Home", "done". Never the code's: no tiers, no FYE,
 //     no "sealed".
 //   * "the user", not "you": the reader of this text is the assistant.
 //
@@ -41,7 +41,7 @@ enum ProductGuide {
     /// `topic`, so it is spelled like a tool argument.
     enum Topic: String, CaseIterable, Sendable {
         case gettingAround = "getting_around"
-        case sitrep
+        case sitrep = "home"
         case calendar
         case readingMail = "reading_mail"
         case writingMail = "writing_mail"
@@ -69,7 +69,7 @@ enum ProductGuide {
                 "the pages, the sidebar rail, navigation "
                     + "keys, undo, zoom, theme"
             case .sitrep:
-                "the home board: For your eyes, Reading, the calendar, shipments, billing and "
+                "Home (once called the Sitrep): For your eyes, Reading, the calendar, shipments, billing and "
                     + "receipts cards, flow mode"
             case .calendar:
                 "the Calendar page: month, week and agenda, events guessed from mail, connecting "
@@ -228,7 +228,7 @@ enum ProductGuide {
     /// renumbers the ones after it here exactly as it does on the rail.
     private static func numberedPages(calendar: Bool) -> String {
         var pages = [
-            "Sitrep: the home board. What needs the user, what there is to read, and today's records.",
+            "Home: the main page, once called the Sitrep. What needs the user, what there is to read, and today's records.",
             "Emails: every message in one list, plus sent and spam.",
             "Auth: login codes, password resets and security alerts.",
             "Rules: sender rules. A pane in Settings, not on the rail; the key opens Settings > Rules.",
@@ -260,7 +260,7 @@ enum ProductGuide {
 
         Moving:
         - ⌘[ goes back and ⌘] goes forward.
-        - Esc closes whatever is on top: an overlay, a panel, an open email. From a page it returns to the Sitrep.
+        - Esc closes whatever is on top: an overlay, a panel, an open email. From a page it returns to Home.
         - / opens search, and so does ⌘F from any page. With an email open, ⌘F finds text in that email instead.
         - ⌘K opens this assistant. ⌘⇧K starts a new chat.
         - c or ⌘N starts a new message.
@@ -281,7 +281,7 @@ enum ProductGuide {
         """
 
     private static let sitrep = """
-        The Sitrep is the home page (key 1): a greeting, one headline sentence, and \
+        Home is the main page (key 1), once called the Sitrep: a greeting, one headline sentence, and \
         the mail already sorted into what matters.
 
         Left column:
@@ -403,13 +403,13 @@ enum ProductGuide {
         - E or D (with Shift): done, and open the next email.
         - S (Shift+S): save for later. The email stays on the board as it is, and the next one opens.
         - h: remind me later, then move on. See the reminders topic.
-        - In flow mode (Space on the Sitrep) plain e is done and next, and plain s saves for later.
+        - In flow mode (Space on Home) plain e is done and next, and plain s saves for later.
         - On a Reading sender's stack, tapping e moves to that sender's next email, and holding e fills a ring and marks the whole stack done. E does the same and carries on to the next sender's card.
         - The very first email the user opens on a Mac shows "Press e to mark done, or esc to leave." over it for two seconds; then it sits in the reader's bottom right corner until the first time anything is marked done, and never comes back.
         - Done is Passband's own status. The email leaves the board and stays in the mailbox; nothing is archived or deleted in Gmail.
 
         Acting on the sender:
-        - u: unsubscribe. Passband asks first, then usually does it in the background, and the reader closes. Progress shows at the bottom right of the Sitrep. If the sender's page needs a choice, a card there offers "Finish on their site". For spam or a sender Passband cannot verify, it opens the unsubscribe page in the browser instead. If the email has no unsubscribe link, the dialog offers "Block sender".
+        - u: unsubscribe. Passband asks first, then usually does it in the background, and the reader closes. Progress shows at the bottom right of Home. If the sender's page needs a choice, a card there offers "Finish on their site". For spam or a sender Passband cannot verify, it opens the unsubscribe page in the browser instead. If the email has no unsubscribe link, the dialog offers "Block sender".
         - t: teach Passband something, with this email as context. v: fix a wrong triage call. See sender_rules and triage.
         - Clicking a sender's name or avatar (or a guest's name on a calendar event) opens their contact card: how much mail has gone each way, any rule that applies, recent threads, and buttons to email them or see their mail.
 
@@ -440,12 +440,12 @@ enum ProductGuide {
         - On the Mac the inline composer is part of the conversation: it sits under the newest message, scrolls with the thread, and grows taller as the reply gets longer instead of scrolling inside a fixed box.
         - Reply all: press Enter. The same inline composer, addressed to everyone on the newest message. It only works when no reply is already open and no text field has focus. An open reply is never converted, so to turn one into a reply all, close it with Esc and press Enter.
         - Forward: press f. It forwards the message selected with j / k, in the side composer, with the original shown under the note. Fill in To and send; the note is optional.
-        - From the Sitrep or a row in the Emails list, r opens the email and starts the reply in one step. On a list row f is "search this sender", not forward.
+        - From Home or a row in the Emails list, r opens the email and starts the reply in one step. On a list row f is "search this sender", not forward.
         - The Mac reader has no reply buttons. The keys are the way in.
         - On the iPhone there are no keys. Scroll to the end of an open email for the reply and reply all buttons, or swipe one message to the left for Reply all, Reply and Forward on that message. The reply is written in a card under the thread and scrolls with it.
 
         New message:
-        - c on the Sitrep, the Emails list or the reader, or ⌘N from anywhere.
+        - c on Home, the Emails list or the reader, or ⌘N from anywhere.
         - Clicking an email address link inside an email opens a new message to it.
         - On the Mac, Passband can be the default mail app, so email links on web pages and in other apps open a new message here, on the account on screen. Settings > Mail > "Default mail app" shows whether it is and has a "Make default" button. Passband asks macOS once, right after the inbox first loads, and macOS may show its own confirmation; it is never asked again, so after a refusal the Settings button is the way. The iPhone cannot be the default mail app.
         - The composer is a pane on the right, and the page beside it stays usable. A corner button turns it into a centred column.
@@ -460,7 +460,7 @@ enum ProductGuide {
         Groups:
         - "groups" on the To line addresses a saved group. New messages only, not replies or forwards.
         - Groups are made in Settings > Groups (key {key:groups}): n new, e or Enter edit, x delete.
-        - On the iPhone, Groups is in Settings (the person icon at the top left of the Sitrep, then Settings at the bottom): + makes one, tap opens it, swipe a group to the left to edit or delete it.
+        - On the iPhone, Groups is in Settings (the person icon at the top left of Home, then Settings at the bottom): + makes one, tap opens it, swipe a group to the left to edit or delete it.
         - Each group is set to go out one way: To (one email, everyone sees the list), Bcc (one email, nobody sees anyone else) or Individually (a separate email per person).
 
         Sending:
@@ -494,13 +494,13 @@ enum ProductGuide {
         The list:
         - Grouped by day (Today, Yesterday and so on). Within a day the most important mail is first.
         - Each row has an importance meter (a check once it is done), the sender, the subject with Passband's one-line summary, and a pill naming where triage put it: For your eyes, Reading, Calendar, Shipments, Billing, Receipts, Auth or Noise.
-        - Noise is mail triage judged not worth the user's attention. It has no page of its own any more: it is in this list with a grey Noise pill, and never on the Sitrep.
+        - Noise is mail triage judged not worth the user's attention. It has no page of its own any more: it is in this list with a grey Noise pill, and never on Home.
         - Done rows stay in place, dimmed. Older mail loads on scroll.
 
         Narrowing it:
         - The pills above the list: All, Important, Deadlines, Attachments, and Reminders (mail parked with a reminder).
         - The Categories menu hides whole categories and remembers the choice.
-        - Esc steps back out: it clears the filter first, then returns to the Sitrep.
+        - Esc steps back out: it clears the filter first, then returns to Home.
 
         Keys on a highlighted row:
         - j / k move, Enter opens the email.
@@ -525,16 +525,16 @@ enum ProductGuide {
         Where mail lands:
         - For your eyes: needs the user. Deadlines, obligations, and live conversations with people they write to.
         - Reading: newsletters, announcements and offers.
-        - Records: the Calendar, Shipments, Billing and Receipts cards on the Sitrep.
+        - Records: the Calendar, Shipments, Billing and Receipts cards on Home.
         - Auth: login codes and security mail, kept on a page of their own.
-        - Noise: everything else. Still in the Emails list, never on the Sitrep, never a notification.
+        - Noise: everything else. Still in the Emails list, never on Home, never a notification.
 
         Done:
         - e or d marks an email done. It leaves the board and stays in the mailbox. Done is Passband's own status: nothing is archived, moved or deleted in Gmail.
         - The chip at the bottom left undoes it for 5 seconds.
 
         When triage gets one wrong:
-        - Press v on the email (Sitrep, Emails list or the reader) for "Fix triage". Pick the correction: put it in For your eyes or take it out, add it to Reading or remove it, change its kind (bill, receipt, delivery, event, promotion and so on), or restrict or allow agent access to it. Typing filters the list and Enter applies.
+        - Press v on the email (Home, Emails list or the reader) for "Fix triage". Pick the correction: put it in For your eyes or take it out, add it to Reading or remove it, change its kind (bill, receipt, delivery, event, promotion and so on), or restrict or allow agent access to it. Typing filters the list and Enter applies.
         - A correction fixes that message and is kept to refine triage. It does not create a rule.
         - To change how mail is handled from now on, teach Passband: press t and say what you want, about one sender or about any kind of email. See sender_rules.
         - This assistant can explain why a specific email landed where it did.
@@ -542,7 +542,7 @@ enum ProductGuide {
         Other:
         - A reminder (h) parks an email and brings it back to For your eyes later. See reminders.
         - Dev mode (Settings > General > Developer) adds a "re-triage 7d" chip that re-runs triage on the last week. Passband is unavailable while that runs.
-        - To work through For your eyes one email at a time, use flow mode: Space on the Sitrep. See the sitrep topic.
+        - To work through For your eyes one email at a time, use flow mode: Space on Home. See the home topic.
         - No key archives mail in Gmail. This assistant can archive a message when asked, behind a confirmation card.
         """
 
@@ -552,7 +552,7 @@ enum ProductGuide {
         works out whether it is about one sender or about all their mail.
 
         Teaching Passband (t):
-        - Press t on the Sitrep to teach Passband something about all your mail ("never show me feedback requests"). It does not use the highlighted row: no sender is attached, so the rule covers every sender unless the sentence names an address or a domain.
+        - Press t on Home to teach Passband something about all your mail ("never show me feedback requests"). It does not use the highlighted row: no sender is attached, so the rule covers every sender unless the sentence names an address or a domain.
         - Press t in the reader, or on a highlighted row in the Emails list, to teach from that email. The "teach Passband" card opens with one field: "what should Passband know?". The email's sender shows on the card as context, and Passband may suggest a sentence read from that email, always in the form "dont show me <kind of email> from <sender>" (for example "dont show me terms of service updates from Notion"); Tab takes the suggestion.
         - Write anything: "always show me mail from my accountant", or "emails to Alex about grant funding for Northwind Bakery: never show me those". Passband decides whether it is about the sender of that email (it becomes a sender rule) or about all mail (it becomes a rule about all mail). A sentence that names an address or a domain can become a rule for that sender.
         - Enter saves, Option+Enter adds a line, Esc cancels and keeps what was typed. Saving can take a few seconds while Passband reads the sentence.
@@ -563,7 +563,7 @@ enum ProductGuide {
         What a sender rule is:
         - A match: one address, or a whole domain.
         - A sentence saying what the user wants ("only order confirmations", "always show these").
-        - A disposition, which Passband works out from the sentence unless it is set by hand: allow (always surface this sender), mute (keep them out of the Sitrep unless something escalates), or filter (the sentence decides what gets through).
+        - A disposition, which Passband works out from the sentence unless it is set by hand: allow (always surface this sender), mute (keep them off Home unless something escalates), or filter (the sentence decides what gets through).
 
         What a rule about all mail is:
         - Just the sentence. Triage reads it on every email, so it can be about who an email is addressed to, what it is about, or any kind of mail.
@@ -571,7 +571,7 @@ enum ProductGuide {
         Managing them:
         - In Settings > Rules: rules about all mail come first under "All mail", then sender rules grouped by what they do (allow, filter, mute) and then by domain. j / k move, e or Enter or a click edits, x deletes (with undo).
         - Editing a sender rule opens its own editor: Enter saves, Esc cancels. "advanced" (⌘D) shows the match pattern and the disposition picker, and with it open Tab cycles the disposition. Editing a rule about all mail is one text field.
-        - On the iPhone, Rules is in Settings (the person icon at the top left of the Sitrep, then Settings at the bottom): + teaches Passband something, tap a rule to edit it, swipe it to the left to delete it (with undo). Swiping a mail row to the left and choosing Teach does what t does on the Mac.
+        - On the iPhone, Rules is in Settings (the person icon at the top left of Home, then Settings at the bottom): + teaches Passband something, tap a rule to edit it, swipe it to the left to delete it (with undo). Swiping a mail row to the left and choosing Teach does what t does on the Mac.
         - A rule shapes mail from now on. It does not move mail already on the board. The exception is "Block sender", offered when unsubscribing from an email that has no unsubscribe link: it mutes that address and clears their open mail.
         - Rules live in Passband only. They never change anything in Gmail.
         """
@@ -580,7 +580,7 @@ enum ProductGuide {
         A reminder parks an email and brings it back later.
 
         Setting one:
-        - Press h on the email: on the Sitrep, in the Emails list, or in the reader, where it then moves on to the next email.
+        - Press h on the email: on Home, in the Emails list, or in the reader, where it then moves on to the next email.
         - On the iPhone: swipe a mail row to the right and choose Remind, or tap "remind me" under the subject of an open email.
         - Pick a preset (in an hour, this evening, tomorrow morning, tomorrow evening, this weekend, next week, in a week, next month) or type a time: "friday", "aug 30", "in 3 hours", "the 24th". Each choice shows the exact time it means. Enter sets it.
 
@@ -720,10 +720,10 @@ enum ProductGuide {
         - Rename an account by editing its name in Settings > Accounts. "remove", then confirm, takes it off this Mac. On the last account the button reads "disconnect".
         - The account badge and the switcher show the photo from the mailbox's Google profile when Passband has been allowed to read it, and the account's initial otherwise. An account connected before this existed shows its initial until it is reconnected.
         - Notifications arrive for every account, not only the one on screen.
-        - The first time a mailbox is connected on a Mac, while Passband is still working through its mail, a card over the Sitrep says so: how many emails of how many are in, roughly how long is left, and how many have been sorted, set aside as noise, or need the user's attention so far. The Sitrep fills in behind it. "Start now", Enter or Esc closes it early; it closes by itself when the mail is all in, and it is not shown again on that Mac. There is no guided tour.
+        - The first time a mailbox is connected on a Mac, while Passband is still working through its mail, a card over Home says so: how many emails of how many are in, roughly how long is left, and how many have been sorted, set aside as noise, or need the user's attention so far. Home fills in behind it. "Start now", Enter or Esc closes it early; it closes by itself when the mail is all in, and it is not shown again on that Mac. There is no guided tour.
         - Beside that card, a second card offers the iPhone app, unless a phone is already connected to the mailbox: a QR code to scan with the iPhone's camera, which opens the TestFlight invite to the iPhone alpha, and "Copy link". "Start now", Enter or Esc closes both. If the cards close by themselves, a card at the bottom right of the window carries the same code on; after "Start now" nothing follows. On a window too narrow for two cards side by side, only the progress card shows and the bottom-right card offers the iPhone app when it closes. A mailbox that needs no catch-up card gets that bottom-right card a little after it is connected instead. Either way the iPhone app is offered once; the link is always in Settings > Accounts.
         - If the account's server is not answering at launch, Passband keeps retrying on its own. After a couple of seconds the loading screen offers "Try again now", "Switch to" each other account, and "Connect a different server". The Accounts menu and ⌘1 to ⌘9 switch from there too. Nothing is removed: the Connect screen's "Try saved connection again" goes back to the saved account.
-        - If the Google sign-in expires, a banner on the Sitrep says Passband cannot read the mail. On a hosted account it has a Reconnect button.
+        - If the Google sign-in expires, a banner on Home says Passband cannot read the mail. On a hosted account it has a Reconnect button.
 
         Notifications:
         - A banner fires for urgent mail, deadlines and other mail important enough to surface, and when a tracked email is opened. Everything else arrives silently.
@@ -739,7 +739,7 @@ enum ProductGuide {
         - While a new version is waiting, a down-arrow icon sits near the bottom of the sidebar. Clicking it brings the card back.
         - The Passband menu has "Check for Updates…". The installed version is printed at the bottom right of Settings.
         - Settings > General > Help has "What's new" for the release notes.
-        - On the iPhone, "What's new" is in Settings (the person icon at the top left of the Sitrep, then Settings at the bottom), in General. It shows the iPhone's own release notes full screen: swipe left for the next page, right to go back, and the x at the top right closes it.
+        - On the iPhone, "What's new" is in Settings (the person icon at the top left of Home, then Settings at the bottom), in General. It shows the iPhone's own release notes full screen: swipe left for the next page, right to go back, and the x at the top right closes it.
 
         Usage and audit:
         - Usage, at the bottom of the rail: mail in and out, signal against noise, triage calls (with their estimated cost on a self-hosted server; a hosted passband.email mailbox shows no triage cost) and assistant usage, over 7, 30 or 90 days.
@@ -760,7 +760,7 @@ enum ProductGuide {
     private static func whatsNewOnPhone(running: String?) -> String {
         let reopen =
             "The iPhone shows this once per version, full screen, a page per feature. To see it "
-            + "again, tap the person icon at the top left of the Sitrep, then Settings, then General, then "
+            + "again, tap the person icon at the top left of Home, then Settings, then General, then "
             + "What's new."
         guard let running else {
             return "This build does not report its version, so there are no release notes to read. " + reopen

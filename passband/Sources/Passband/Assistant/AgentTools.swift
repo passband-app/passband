@@ -1357,7 +1357,7 @@ enum AgentTools {
             name: Tool.setStatus.rawValue,
             description: """
                 Mark one attention row open or done. Local to Passband and reversible \
-                from the app: it changes what the user's sitrep shows, it does not \
+                from the app: it changes what the user's Home page shows, it does not \
                 touch Gmail and moves no mail.
                 """,
             input_schema: .init(

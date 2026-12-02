@@ -166,7 +166,7 @@ struct MobileSitrepView: View {
                 if abs(now.timeIntervalSince(minute)) >= 1 { minute = now }
             }
         }
-        .navigationTitle("Sitrep")
+        .navigationTitle("Home")
         .navigationBarTitleDisplayMode(.inline)
         // THE TWO DOORS OFF THE DASHBOARD: who you are, and the one verb this
         // app owes you that no amount of triage can stand in for. The account

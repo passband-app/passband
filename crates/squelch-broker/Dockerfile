@@ -7,7 +7,7 @@
 # The build context must be the workspace root: squelch-broker is a workspace
 # member and cargo needs the root manifest + lockfile to resolve it.
 
-FROM rust:1-slim-bookworm@sha256:7c7d4eb4d05b7781187a327809466cfddf29753f6defdc3d19a0e291951b7a37 AS builder
+FROM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
 WORKDIR /build
 
 # The compiler is rust-toolchain.toml's, not the image's; see that file's

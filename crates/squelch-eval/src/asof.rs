@@ -12,12 +12,17 @@
 //! - User state: `opened_at` and `surfaced_at` are first-time stamps;
 //!   `resolved_at` is set by done/defer and cleared by every reopen, so a
 //!   stamp means the row is done now and has been since then.
+//! - First contact and its evidence are PRODUCTION'S OWN QUERIES, run over
+//!   views of the snapshot that show only what was known at T
+//!   ([`FirstContactReplay`]). A fact with no date is left out, and when that
+//!   decides the answer the case says so and is suspect.
 use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use squelch_core::store::SqliteStore;
-use squelch_core::store::agent_triage::{AgentContext, AgentMessage};
+use squelch_core::store::agent_triage::{AgentContext, AgentMessage, OutreachEvidence};
+use squelch_core::store::sqlite::first_contact_facts;
 use squelch_core::sync::triage_worker::StoreEvidence;
 use squelch_core::triage::context::{EvidenceReader, EvidenceRequest, EvidenceResult};
 use squelch_core::triage::decision::{MessageDecision, ThreadAttentionDecision};
@@ -261,6 +266,8 @@ pub struct AsOfData {
     pub timeline: Timeline,
     /// ASCII-lowercased address (SQLite NOCASE) to its earliest `first_seen`.
     pub contacts: HashMap<String, Option<DateTime<Utc>>>,
+    /// General rule id to its `updated_at`.
+    pub general_rule_times: HashMap<i64, String>,
     /// (message id, field) to the correction's `updated_at`.
     pub correction_times: HashMap<(i64, String), String>,
     /// Applied triage-kind runs per message.
@@ -371,6 +378,12 @@ impl AsOfData {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+        }
+        let mut stmt = conn.prepare("SELECT id,updated_at FROM general_rules")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (id, at) = row?;
+            data.general_rule_times.insert(id, at);
         }
         let mut stmt =
             conn.prepare("SELECT message_id,field,updated_at FROM agent_triage_corrections")?;
@@ -513,11 +526,202 @@ pub fn remind_as_of(row: &UserStateRow, t: DateTime<Utc>) -> Option<String> {
     (pending && at_or_before(row.resolved_at.as_deref(), t)).then(|| remind.to_owned())
 }
 
+/// A fact the snapshot holds without saying when it became true. Left out of
+/// every as-of answer; see [`ReplayedFacts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undated {
+    /// A calendar event naming the sender that changed after T, or has no
+    /// `updated_at`. Only its current guests, answer and status are stored.
+    Calendar,
+    /// A contact with no readable `first_seen`.
+    Contacts,
+}
+
+impl Undated {
+    pub const ALL: [Self; 2] = [Self::Calendar, Self::Contacts];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Calendar => "calendar",
+            Self::Contacts => "contacts",
+        }
+    }
+}
+
+/// First contact at T, and how far to trust it.
+#[derive(Debug, Clone, Default)]
+pub struct ReplayedFacts {
+    /// From dated facts alone.
+    pub first_contact: bool,
+    pub evidence: OutreachEvidence,
+    /// Undated facts that would have made the sender known.
+    pub decisive: Vec<Undated>,
+    /// Undated facts that would only have changed the evidence.
+    pub evidence_only: Vec<Undated>,
+}
+
+/// Production's first-contact rule and evidence as of T, with no copy of
+/// either: [`first_contact_facts`] runs unchanged on a connection whose TEMP
+/// views shadow the tables it reads (SQLite looks in `temp` before `main`).
+///
+/// Each view shows a row only once it was known. `messages` keeps every
+/// column, because they are facts about the email itself. The views over
+/// tables that change in place show only the columns production reads today,
+/// so a production query that starts reading another one fails the export
+/// rather than replaying its current value.
+pub struct FirstContactReplay {
+    conn: Connection,
+}
+
+/// When each row became known, in UTC nanoseconds. A row whose stamp does
+/// not parse is absent, which every view reads as "not known".
+const KNOWN_AT_SOURCES: [(&str, &str); 5] = [
+    (
+        "message",
+        "SELECT m.id,COALESCE(t.created_at,m.received_at) FROM main.messages m
+         LEFT JOIN main.triage t ON t.message_id=m.id",
+    ),
+    ("opened", "SELECT message_id,opened_at FROM main.triage"),
+    (
+        "decision",
+        "SELECT message_id,decided_at FROM main.agent_message_decisions",
+    ),
+    ("contact", "SELECT rowid,first_seen FROM main.contacts"),
+    ("event", "SELECT rowid,updated_at FROM main.calendar_events"),
+];
+
+/// `as_of` holds one row: T, the target, and which undated facts to assume.
+/// An assumed event counts as committed to, whatever it says today.
+///
+/// `senders` is dated by the mail, not `senders.first_seen`: that is the
+/// first SIGHTING's date, and the backfill walks newest first.
+const AS_OF_VIEWS: &str = "
+CREATE TEMP TABLE as_of(t INTEGER, target INTEGER, calendar INTEGER, contacts INTEGER);
+INSERT INTO as_of VALUES(0,0,0,0);
+CREATE TEMP TABLE known_at(kind TEXT, id INTEGER, at INTEGER, PRIMARY KEY(kind,id)) WITHOUT ROWID;
+CREATE TEMP VIEW messages AS SELECT m.* FROM main.messages m
+ WHERE m.id=(SELECT target FROM as_of)
+    OR EXISTS(SELECT 1 FROM known_at k WHERE k.kind='message' AND k.id=m.id
+              AND k.at<=(SELECT t FROM as_of));
+CREATE TEMP VIEW triage AS SELECT r.account_id,r.message_id,
+  CASE WHEN EXISTS(SELECT 1 FROM known_at k WHERE k.kind='opened' AND k.id=r.message_id
+                   AND k.at<=(SELECT t FROM as_of)) THEN r.opened_at END AS opened_at
+ FROM main.triage r;
+CREATE TEMP VIEW agent_message_decisions AS SELECT d.account_id,d.message_id,d.decision_json
+ FROM main.agent_message_decisions d
+ WHERE d.message_id<>(SELECT target FROM as_of)
+   AND EXISTS(SELECT 1 FROM known_at k WHERE k.kind='decision' AND k.id=d.message_id
+              AND k.at<(SELECT t FROM as_of));
+CREATE TEMP VIEW contacts AS SELECT c.account_id,c.addr FROM main.contacts c
+ WHERE EXISTS(SELECT 1 FROM known_at k WHERE k.kind='contact' AND k.id=c.rowid
+              AND k.at<=(SELECT t FROM as_of))
+    OR ((SELECT contacts FROM as_of)=1
+        AND NOT EXISTS(SELECT 1 FROM known_at k WHERE k.kind='contact' AND k.id=c.rowid));
+CREATE TEMP VIEW senders AS SELECT s.account_id,s.addr FROM main.senders s
+ WHERE EXISTS(SELECT 1 FROM main.messages m JOIN known_at k ON k.kind='message' AND k.id=m.id
+              WHERE m.account_id=s.account_id AND m.from_addr=s.addr
+                AND m.is_sent=0 AND m.is_spam=0 AND k.at<=(SELECT t FROM as_of));
+CREATE TEMP VIEW calendar_events AS
+ SELECT e.account_id,e.calendar_id,e.event_id,e.organizer_email,e.organizer_self,e.from_gmail,
+        CASE WHEN e.dated THEN e.status ELSE 'confirmed' END AS status,
+        CASE WHEN e.dated THEN e.self_response ELSE 'accepted' END AS self_response
+ FROM (SELECT v.*,EXISTS(SELECT 1 FROM known_at k WHERE k.kind='event' AND k.id=v.rowid
+                         AND k.at<=(SELECT t FROM as_of)) AS dated
+       FROM main.calendar_events v) e
+ WHERE e.dated OR (SELECT calendar FROM as_of)=1;
+";
+
+impl FirstContactReplay {
+    /// Over the snapshot at `path`, opened read-only: only `temp` is written.
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        let mut conn = open_snapshot_sql(path)?;
+        conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
+        conn.execute_batch(AS_OF_VIEWS)?;
+        let tx = conn.transaction()?;
+        for (kind, sql) in KNOWN_AT_SOURCES {
+            let mut rows = tx.prepare(sql)?;
+            let mut insert = tx.prepare("INSERT INTO known_at(kind,id,at) VALUES(?1,?2,?3)")?;
+            let rows = rows.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                let (id, at) = row?;
+                if let Some(at) = at
+                    .as_deref()
+                    .and_then(parse_ts)
+                    .and_then(|at| at.timestamp_nanos_opt())
+                {
+                    insert.execute(rusqlite::params![kind, id, at])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    fn facts_assuming(
+        &self,
+        account: AccountId,
+        target: i64,
+        t: DateTime<Utc>,
+        assume: Option<Undated>,
+    ) -> Result<(bool, OutreachEvidence)> {
+        self.conn.execute(
+            "UPDATE as_of SET t=?1,target=?2,calendar=?3,contacts=?4",
+            rusqlite::params![
+                t.timestamp_nanos_opt()
+                    .context("as_of is out of range for the replay")?,
+                target,
+                assume == Some(Undated::Calendar),
+                assume == Some(Undated::Contacts),
+            ],
+        )?;
+        Ok(first_contact_facts(&self.conn, account, target, t)?)
+    }
+
+    /// The facts as of `t`, then once more per kind of undated fact, assuming
+    /// it was already true, to learn whether it would have mattered.
+    pub fn facts(
+        &self,
+        account: AccountId,
+        target: i64,
+        t: DateTime<Utc>,
+    ) -> Result<ReplayedFacts> {
+        let (first_contact, evidence) = self.facts_assuming(account, target, t, None)?;
+        let mut facts = ReplayedFacts {
+            first_contact,
+            evidence,
+            ..Default::default()
+        };
+        if !first_contact {
+            return Ok(facts);
+        }
+        for undated in Undated::ALL {
+            let (still, evidence) = self.facts_assuming(account, target, t, Some(undated))?;
+            if !still {
+                facts.decisive.push(undated);
+            } else if evidence != facts.evidence {
+                facts.evidence_only.push(undated);
+            }
+        }
+        Ok(facts)
+    }
+}
+
 /// What the as-of filter changed, for fidelity and its notes.
 #[derive(Debug, Clone, Default)]
 pub struct AsOfReport {
     pub dropped_siblings: Vec<i64>,
     pub dropped_rules: Vec<i64>,
+    pub dropped_general_rules: Vec<i64>,
+    /// The sender is known now and was a stranger at T (or the reverse).
+    pub first_contact_changed: bool,
+    /// [`ReplayedFacts::decisive`]: the case is suspect.
+    pub first_contact_uncertain: Vec<Undated>,
+    /// [`ReplayedFacts::evidence_only`].
+    pub evidence_undated: Vec<Undated>,
+    /// On first contact: whether any earlier decision assessed outreach.
+    pub outreach_history: Option<bool>,
     pub contact_dropped: bool,
     pub dropped_corrections: Vec<String>,
     pub prior_attention_entries: usize,
@@ -542,6 +746,45 @@ impl AsOfReport {
                 "dropped matched rule(s) updated after as_of: {:?}",
                 self.dropped_rules
             ));
+        }
+        if !self.dropped_general_rules.is_empty() {
+            notes.push(format!(
+                "dropped general rule(s) updated after as_of: {:?}",
+                self.dropped_general_rules
+            ));
+        }
+        let names = |undated: &[Undated]| {
+            undated
+                .iter()
+                .map(|u| u.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if self.first_contact_changed {
+            notes.push("first contact differs from today's: it is as of as_of".into());
+        }
+        if !self.first_contact_uncertain.is_empty() {
+            notes.push(format!(
+                "first contact is uncertain: undated facts ({}) would make the sender known; they are left out",
+                names(&self.first_contact_uncertain)
+            ));
+        }
+        if !self.evidence_undated.is_empty() {
+            notes.push(format!(
+                "first-contact evidence may be low: undated facts ({}) are left out",
+                names(&self.evidence_undated)
+            ));
+        }
+        match self.outreach_history {
+            Some(true) => notes.push(format!(
+                "outreach_history counts only decisions stored before as_of that assessed outreach; decisions before agent-triage-v{} never did",
+                crate::case::OUTREACH_FROM_VERSION
+            )),
+            Some(false) => notes.push(format!(
+                "outreach_history is absent: no decision stored before as_of assessed outreach, and decisions before agent-triage-v{} never did, so how the owner treated earlier pitches is unknown here",
+                crate::case::OUTREACH_FROM_VERSION
+            )),
+            None => {}
         }
         if self.contact_dropped {
             notes.push("sender became a contact after as_of".into());
@@ -579,10 +822,12 @@ impl AsOfReport {
 /// computed them, except `attention_revision`, which follows the timeline.
 pub fn context_as_of(
     data: &AsOfData,
+    replay: &FirstContactReplay,
+    account: AccountId,
     context: &mut AgentContext,
     t: DateTime<Utc>,
     target: i64,
-) -> AsOfReport {
+) -> Result<AsOfReport> {
     let mut report = AsOfReport::default();
     let anchor = context.message.id;
     context.thread.retain(|message| {
@@ -635,6 +880,31 @@ pub fn context_as_of(
         context.sender_is_contact = false;
         report.contact_dropped = true;
     }
+    context.general_rules.retain(|rule| {
+        let id = rule.get("id").and_then(|v| v.as_i64()).unwrap_or(-1);
+        let keep = at_or_before(data.general_rule_times.get(&id).map(String::as_str), t);
+        if !keep {
+            report.dropped_general_rules.push(id);
+        }
+        keep
+    });
+    let facts = replay.facts(account, anchor, t)?;
+    report.first_contact_changed = context.first_contact != facts.first_contact;
+    report.first_contact_uncertain = facts.decisive;
+    report.evidence_undated = facts.evidence_only;
+    context.first_contact = facts.first_contact;
+    // Named one by one, so evidence production grows fails to compile here
+    // instead of going missing from every replay. `first_contact_facts`
+    // returns none off first contact, as the worker attaches none.
+    let OutreachEvidence {
+        history,
+        organisation,
+        copied_contacts,
+    } = facts.evidence;
+    report.outreach_history = facts.first_contact.then_some(history.is_some());
+    context.outreach_history = history;
+    context.sender_organisation = organisation;
+    context.copied_contacts = copied_contacts;
     // THE RELATIONSHIP LEDGER HAS NO HISTORY: a row is today's recount, and
     // replaying it at `t` would hand the model replies the owner had not yet
     // written. Dropped whole, which is also what a context before the ledger
@@ -669,7 +939,7 @@ pub fn context_as_of(
             report.multi_run_messages.push((id, runs));
         }
     }
-    report
+    Ok(report)
 }
 
 /// Longest tool result kept in a trace, in characters.
@@ -1005,6 +1275,254 @@ mod tests {
         let other = Timeline::from_decisions(&[only], &HashMap::from([("y".to_owned(), stale)]));
         let attention = other.attention_as_of("y", t(2), 0).unwrap();
         assert_eq!(attention.actions[2].id.as_deref(), Some("act-9-2"));
+    }
+
+    use crate::fixture::Mailbox;
+
+    /// Each way production warms a sender, dated before T and after it: what
+    /// happened after T never makes a stranger known.
+    #[test]
+    fn first_contact_at_t_ignores_what_happened_after_it() {
+        let m = Mailbox::new("first-contact");
+        let first = |id: i64| {
+            let facts = m.facts(id);
+            assert!(facts.decisive.is_empty(), "dated facts: {facts:?}");
+            facts.first_contact
+        };
+
+        let stranger = m.message("ana@one.example", "stranger", 0);
+        assert!(first(stranger));
+
+        // The owner wrote to the sender: before, at and after T. The pitch
+        // the owner went on to answer is the last one.
+        for (addr, hours, cold) in [
+            ("before@one.example", -1, false),
+            ("at@one.example", 0, false),
+            ("after@one.example", 1, true),
+        ] {
+            let id = m.message(addr, addr, 0);
+            m.contact(&addr.to_uppercase(), hours);
+            assert_eq!(first(id), cold, "a contact made {hours}h from T");
+            let data = AsOfData::load(&m.conn).unwrap();
+            assert_eq!(
+                data.contact_at(addr, m.t()),
+                !cold,
+                "the prompt's sender_is_contact agrees"
+            );
+        }
+
+        // The owner wrote in the thread.
+        for (thread, hours, cold) in [("replied", -1, false), ("answered", 1, true)] {
+            let id = m.message("bo@two.example", thread, -2);
+            m.message("owner@acme.example", thread, hours);
+            assert_eq!(first(id), cold, "a reply {hours}h from T");
+        }
+
+        // Someone the owner knows wrote in the thread: an introduction. Both
+        // the older message and their being known must come before T.
+        m.contact("friend@three.example", -100);
+        m.contact("later@three.example", 1);
+        for (thread, from, hours, cold) in [
+            ("intro", "friend@three.example", -3, false),
+            ("joined", "friend@three.example", 1, true),
+            ("became", "later@three.example", -3, true),
+        ] {
+            let id = m.message("cy@four.example", thread, -2);
+            m.message(from, thread, hours);
+            assert_eq!(first(id), cold, "{thread}");
+        }
+        // A message dated before T but ingested after it was not there.
+        let id = m.message("di@five.example", "late-ingest", -2);
+        let sibling = m.message("friend@three.example", "late-ingest", -3);
+        m.conn
+            .execute(
+                "UPDATE triage SET created_at=?1 WHERE message_id=?2",
+                rusqlite::params![m.at(1), sibling],
+            )
+            .unwrap();
+        assert!(first(id), "existence is ingest, not the Date header");
+    }
+
+    /// The colleague rule is production's own, over the message's own
+    /// columns, so a signal added to `is_colleague` is replayed as it is.
+    #[test]
+    fn a_colleague_is_known_at_t() {
+        let m = Mailbox::new("colleague");
+        let id = m.message("new@acme.example", "colleague", 0);
+        assert!(m.facts(id).first_contact, "anyone can write that From");
+        m.conn
+            .execute("UPDATE messages SET auth_pass=1 WHERE id=?1", [id])
+            .unwrap();
+        assert!(!m.facts(id).first_contact);
+    }
+
+    /// Only an event's current state is stored. Unchanged since before T, it
+    /// was the same at T. Changed later, or with no date, its state at T is
+    /// unknown whatever it says now: left out, and first contact uncertain.
+    #[test]
+    fn a_calendar_event_counts_only_when_it_has_not_changed_since_t() {
+        let m = Mailbox::new("calendar");
+        let facts = |addr: &str, response: &str, updated: Option<String>| {
+            let id = m.message(addr, addr, 0);
+            m.event(addr, response, updated);
+            let facts = m.facts(id);
+            (facts.first_contact, facts.decisive)
+        };
+        assert_eq!(
+            facts("met@x.example", "accepted", Some(m.at(-1))),
+            (false, vec![])
+        );
+        let unknown = (true, vec![Undated::Calendar]);
+        assert_eq!(facts("later@x.example", "accepted", Some(m.at(1))), unknown);
+        assert_eq!(facts("undated@x.example", "accepted", None), unknown);
+        assert_eq!(
+            facts("declined@x.example", "declined", Some(m.at(1))),
+            unknown,
+            "it may have been accepted at T"
+        );
+        assert_eq!(
+            facts("spam@x.example", "needsAction", Some(m.at(-1))),
+            (true, vec![]),
+            "an invitation unanswered at T is nobody's word but theirs"
+        );
+    }
+
+    #[test]
+    fn a_contact_with_no_date_is_left_out_and_said_to_be() {
+        let m = Mailbox::new("undated");
+        let id = m.message("ed@six.example", "undated", 0);
+        m.undated_contact("ed@six.example", "");
+        let facts = m.facts(id);
+        assert!(facts.first_contact);
+        assert_eq!(facts.decisive, vec![Undated::Contacts]);
+        // Something dated settles it: the gap no longer matters.
+        m.message("owner@acme.example", "undated", -1);
+        let facts = m.facts(id);
+        assert_eq!((facts.first_contact, facts.decisive), (false, vec![]));
+    }
+
+    /// Every count is of what was true at T: contacts, senders, calendar,
+    /// copied people, and the history's decisions, opens, replies and window.
+    #[test]
+    fn first_contact_evidence_never_counts_anything_after_t() {
+        let m = Mailbox::new("evidence");
+        let id = m.message("rep@corp.example", "pitch", 0);
+        m.conn
+            .execute(
+                "UPDATE messages SET auth_pass=1,to_addrs='owner@acme.example',
+                   cc_addrs='old@friends.example, new@friends.example' WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        m.contact("old@friends.example", -100);
+        m.contact("new@friends.example", 1);
+        m.contact("late@friends.example", -100);
+        // Copied only on a message that came after T.
+        let after = m.message("rep@corp.example", "pitch", 1);
+        m.conn
+            .execute(
+                "UPDATE messages SET to_addrs='late@friends.example',cc_addrs='' WHERE id=?1",
+                [after],
+            )
+            .unwrap();
+        m.contact("buyer@corp.example", -100);
+        m.contact("reached@corp.example", 1);
+        m.message("billing@corp.example", "bill", -5);
+        m.message("second@corp.example", "second", 1);
+        // The directory dates a sender by its first sighting, in any order.
+        m.conn
+            .execute(
+                "UPDATE senders SET first_seen=?1 WHERE addr='second@corp.example'",
+                [m.at(-500)],
+            )
+            .unwrap();
+        m.event("host@corp.example", "accepted", Some(m.at(-5)));
+
+        // Opened and answered before T.
+        let answered = m.message("p1@pitch.example", "p1", -50);
+        m.pitch(answered, -49, true);
+        m.message("owner@acme.example", "p1", -40);
+        // Opened and answered after it.
+        let later = m.message("p2@pitch.example", "p2", -50);
+        m.pitch(later, -49, true);
+        m.message("owner@acme.example", "p2", 2);
+        for (message, hours) in [(answered, -45), (later, 2)] {
+            m.conn
+                .execute(
+                    "UPDATE triage SET opened_at=?1 WHERE message_id=?2",
+                    rusqlite::params![m.at(hours), message],
+                )
+                .unwrap();
+        }
+        // Decided after T (its earlier decision, if any, is gone), and at
+        // exactly T.
+        for hours in [0, 3] {
+            let redecided = m.message("p3@pitch.example", &format!("p3{hours}"), -50);
+            m.pitch(redecided, hours, true);
+        }
+        // Inside the year that ends at T, outside the one that ends now.
+        let old = m.message("p4@pitch.example", "p4", -24 * 360);
+        m.pitch(old, -24 * 360 + 1, false);
+        // The target's own decision, stamped just before its run completes.
+        m.pitch(id, 0, true);
+        m.conn
+            .execute(
+                "UPDATE agent_message_decisions SET decided_at=?1 WHERE message_id=?2",
+                rusqlite::params![(m.t() - chrono::Duration::milliseconds(1)).to_rfc3339(), id],
+            )
+            .unwrap();
+
+        let facts = m.facts(id);
+        assert!(facts.first_contact, "{facts:?}");
+        assert_eq!(
+            serde_json::json!({
+                "history": facts.evidence.history,
+                "organisation": facts.evidence.organisation,
+                "copied_contacts": facts.evidence.copied_contacts,
+            }),
+            serde_json::json!({
+                "history": {"sales": {"received": 3, "shown": 2, "opened": 1, "replied": 1}},
+                "organisation": {"domain": "corp.example", "people_owner_wrote_to": 1,
+                    "other_senders": 1, "people_on_calendar": 1},
+                "copied_contacts": 1,
+            })
+        );
+        assert!(facts.evidence_only.is_empty());
+        // Undated facts that would only change the counts are named too.
+        m.event("late@corp.example", "accepted", Some(m.at(1)));
+        let facts = m.facts(id);
+        assert_eq!(facts.evidence_only, vec![Undated::Calendar]);
+        assert_eq!(
+            facts.evidence.organisation.unwrap()["people_on_calendar"],
+            1
+        );
+    }
+
+    /// Looking up one case leaves nothing behind for the next, and the views
+    /// agree with the Rust rewind about which messages existed.
+    #[test]
+    fn the_views_agree_with_existed_at_and_keep_no_state() {
+        let m = Mailbox::new("views");
+        let ids = [-2, 0, 1].map(|hours| m.message("gil@seven.example", "views", hours));
+        let replay = FirstContactReplay::open(&m.fixture.db).unwrap();
+        let data = AsOfData::load(&m.conn).unwrap();
+        let visible = |target: i64, t: DateTime<Utc>| -> Vec<i64> {
+            replay.facts(m.account, target, t).unwrap();
+            let mut stmt = replay
+                .conn
+                .prepare("SELECT id FROM messages ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        for hours in [-3, -1, 0, 2, -1] {
+            let t = m.t() + chrono::Duration::hours(hours);
+            let existed: Vec<i64> = ids
+                .into_iter()
+                .filter(|id| *id == ids[0] || data.existed_id(*id, t))
+                .collect();
+            assert_eq!(visible(ids[0], t), existed, "{hours}h from T");
+        }
     }
 
     #[test]

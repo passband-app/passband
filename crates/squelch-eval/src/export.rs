@@ -4,11 +4,15 @@
 //! The live db is opened READ-ONLY, once, for `VACUUM INTO`. Several store
 //! "reads" write (source assessments queue access jobs), so every other read
 //! here goes through the copy.
-use crate::asof::{AsOfData, context_as_of, open_snapshot_sql, parse_ts};
-use crate::case::{
-    CONDENSED_FROM_VERSION, Case, Fidelity, GoldMeta, STRATA, first_user_message, is_push, labels,
-    prompt_version_number, tags,
+use crate::asof::{
+    AsOfData, FirstContactReplay, Undated, context_as_of, open_snapshot_sql, parse_ts,
 };
+use crate::case::{
+    CONDENSED_FROM_VERSION, Case, Cohort, FIRST_CONTACT_TAG, Fidelity, GoldMeta,
+    OUTREACH_FROM_VERSION, OUTREACH_KEYS, OutreachFacts, STRATA, first_user_message, is_push,
+    labels, prompt_version_number, tags,
+};
+use crate::run::ContactFilter;
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use rusqlite::{Connection, OpenFlags};
@@ -65,7 +69,8 @@ pub fn export(options: &ExportOptions) -> Result<ExportOutcome> {
     let conn = open_snapshot_sql(&copy)?;
     let config = AgentTriageConfig::default();
     let min_importance = default_min_importance();
-    let built = build_cases(&store, &conn, &config, min_importance)?;
+    let replay = FirstContactReplay::open(&copy)?;
+    let built = build_cases(&store, &conn, &replay, &config, min_importance)?;
     let audit = audit(&built, &config)?;
     let mut lines = String::new();
     for case in &built.cases {
@@ -212,6 +217,7 @@ pub fn check_gold(case: &Case) -> GoldCheck {
 pub fn build_cases(
     store: &SqliteStore,
     conn: &Connection,
+    replay: &FirstContactReplay,
     config: &AgentTriageConfig,
     min_importance: u8,
 ) -> Result<Built> {
@@ -294,7 +300,7 @@ pub fn build_cases(
             skip("spam");
             continue;
         }
-        let report = context_as_of(&data, &mut context, as_of, id);
+        let report = context_as_of(&data, replay, run.account_id, &mut context, as_of, id)?;
         // The run's clock is T in the owner's zone, built the way the worker
         // builds it, so `now` reads exactly as the prompt shows it today.
         let clock = squelch_core::owner_clock::OwnerClock::new(
@@ -309,12 +315,26 @@ pub fn build_cases(
         );
         let multi = context.thread.len() > 1;
         let understanding_note = understanding_gold(&run.metadata);
-        let fidelity = if !report.multi_run_messages.is_empty() || understanding_note.is_some() {
+        let outreach = OutreachFacts {
+            first_contact: context.first_contact,
+            uncertain: report
+                .first_contact_uncertain
+                .iter()
+                .map(|undated: &Undated| undated.as_str().to_owned())
+                .collect(),
+        };
+        let fidelity = if !report.multi_run_messages.is_empty()
+            || understanding_note.is_some()
+            || !outreach.uncertain.is_empty()
+        {
             Fidelity::Suspect
         } else if !multi
             && report.prior_attention_entries == 0
             && report.dropped_rules.is_empty()
+            && report.dropped_general_rules.is_empty()
             && !report.contact_dropped
+            && !report.first_contact_changed
+            && report.evidence_undated.is_empty()
         {
             Fidelity::Exact
         } else {
@@ -322,7 +342,7 @@ pub fn build_cases(
         };
         let text = |key: &str| run.metadata[key].as_str().unwrap_or("unknown").to_owned();
         let count = |key: &str| run.metadata[key].as_u64().unwrap_or(0);
-        cases.push(Case {
+        let mut case = Case {
             id,
             thread_id: context.message.thread_id.clone(),
             as_of,
@@ -334,6 +354,7 @@ pub fn build_cases(
                 .chain(understanding_note)
                 .collect(),
             tags: tags(&gold.decision, min_importance, multi),
+            outreach: Some(outreach),
             context: input,
             gold: gold.decision.clone(),
             gold_meta: GoldMeta {
@@ -346,7 +367,11 @@ pub fn build_cases(
             },
             subject: context.message.subject.clone(),
             from_addr: context.message.from_addr.clone(),
-        });
+        };
+        if case.cohort() == Cohort::First {
+            case.tags.push(FIRST_CONTACT_TAG.into());
+        }
+        cases.push(case);
     }
     let mut prepared_bytes = Vec::with_capacity(cases.len());
     let mut gold_shape_bytes = Vec::with_capacity(cases.len());
@@ -411,17 +436,27 @@ pub fn build_cases(
 }
 
 /// (bytes of the first user message a replay sends now, bytes as the gold
-/// run's prompt version built it: condensed only from v4).
+/// run's prompt version built it: condensed only from v4, outreach facts only
+/// from v28).
 pub fn user_message_sizes(case: &Case, config: &AgentTriageConfig) -> Result<(usize, usize)> {
-    let mut prepared = case.context.clone();
-    prepare_initial_context(&mut prepared.initial, &config.context);
-    let prepared_len = first_user_message(&prepared)?.len();
-    let condensed = prompt_version_number(&case.gold_meta.prompt_version)
-        .is_some_and(|version| version >= CONDENSED_FROM_VERSION);
-    if condensed {
+    let prepared_size = |case: &Case| -> Result<usize> {
+        let mut prepared = case.context.clone();
+        prepare_initial_context(&mut prepared.initial, &config.context);
+        Ok(first_user_message(&prepared)?.len())
+    };
+    let prepared_len = prepared_size(case)?;
+    let since = |feature: u32| {
+        prompt_version_number(&case.gold_meta.prompt_version)
+            .is_some_and(|version| version >= feature)
+    };
+    if since(OUTREACH_FROM_VERSION) {
         return Ok((prepared_len, prepared_len));
     }
-    let mut bounded = case.context.clone();
+    let before = case.without_outreach();
+    if since(CONDENSED_FROM_VERSION) {
+        return Ok((prepared_len, prepared_size(&before)?));
+    }
+    let mut bounded = before.context;
     bound_initial_context(&mut bounded.initial, &config.context);
     Ok((prepared_len, first_user_message(&bounded)?.len()))
 }
@@ -489,14 +524,41 @@ fn percentile(sorted: &[usize], p: f64) -> usize {
     sorted[rank - 1]
 }
 
-/// A gold `summary` or `reason` inside the context means the answer leaked
-/// in (through a previous decision or attention). Hard error.
+/// A gold `summary`, `reason` or outreach reason inside the context means the
+/// answer leaked in (through a previous decision, its outreach or attention).
+/// So does an outreach fact that disagrees with the case's as-of record, or
+/// first-contact evidence off first contact: both would be today's. Hard error.
 pub fn check_leakage(cases: &[Case]) -> Result<()> {
     for case in cases {
+        if let Some(facts) = &case.outreach {
+            let initial = &case.context.initial;
+            if initial["first_contact"] != json!(facts.first_contact)
+                || case.context.first_contact != facts.first_contact
+            {
+                bail!(
+                    "LEAK: case {} context disagrees with its as-of first contact; the export is wrong, not the case",
+                    case.id
+                );
+            }
+            if let Some(key) = OUTREACH_KEYS[1..]
+                .iter()
+                .find(|key| !facts.first_contact && initial.get(**key).is_some())
+            {
+                bail!(
+                    "LEAK: case {} is not first contact as of T but carries {key}; the export is wrong, not the case",
+                    case.id
+                );
+            }
+        }
         let context = serde_json::to_string(&case.context)?;
+        let none = String::new();
         for (field, text) in [
             ("summary", &case.gold.summary),
             ("reason", &case.gold.reason),
+            (
+                "outreach reason",
+                case.gold.outreach.as_ref().map_or(&none, |o| &o.reason),
+            ),
         ] {
             let text = text.trim();
             if text.chars().count() < LEAK_MIN_CHARS {
@@ -611,7 +673,16 @@ fn manifest(
     let mut by_fidelity = BTreeMap::<String, usize>::new();
     let mut by_version = BTreeMap::<String, usize>::new();
     let mut by_model = BTreeMap::<String, usize>::new();
+    let mut by_cohort = BTreeMap::<&str, usize>::new();
     for case in &built.cases {
+        *by_cohort
+            .entry(match case.cohort() {
+                Cohort::First => "first_contact",
+                Cohort::Known => "not_first_contact",
+                Cohort::Uncertain => "uncertain",
+                Cohort::Unmeasured => "unmeasured",
+            })
+            .or_default() += 1;
         *by_stratum.entry(case.tags[0].clone()).or_default() += 1;
         *by_fidelity
             .entry(case.fidelity.as_str().into())
@@ -634,6 +705,7 @@ fn manifest(
             "by_fidelity": by_fidelity,
             "by_prompt_version": by_version,
             "by_gold_model": by_model,
+            "by_first_contact": by_cohort,
         },
         "skipped": built.skipped,
         "bytes_per_token_median": built.bytes_per_token_median,
@@ -705,18 +777,43 @@ pub fn fence_for(text: &str) -> String {
 
 /// `sample`: `per_stratum` cases from each stratum (seeded), as markdown for
 /// the owner's read. Returns the file written.
-pub fn sample(dataset: &Path, per_stratum: usize, seed: u64) -> Result<PathBuf> {
+///
+/// `contact` takes one side of first contact. `blind` leaves gold out (the
+/// strata too, which come from gold): a label written beside an answer tends
+/// to repeat it.
+pub fn sample(
+    dataset: &Path,
+    per_stratum: usize,
+    seed: u64,
+    contact: ContactFilter,
+    blind: bool,
+) -> Result<PathBuf> {
     let cases = crate::case::read_cases(&dataset.join(CASES_FILE))?;
-    let mut out = format!(
-        "# Eval sample: {per_stratum} per stratum (seed {seed})\n\nRead each and say whether the gold placement is right.\n"
-    );
+    contact.check(&cases)?;
+    let mut out = if blind {
+        format!(
+            "# Eval sample to label: up to {per_stratum} from each stratum (seed {seed})\n\nFor each: is it cold outreach, of what kind, and do you want to see it? Record it with `squelch-eval label`.\n"
+        )
+    } else {
+        format!(
+            "# Eval sample: {per_stratum} per stratum (seed {seed})\n\nRead each and say whether the gold placement is right.\n"
+        )
+    };
+    let mut unordered: Vec<&Case> = Vec::new();
     for stratum in STRATA {
-        let mut members: Vec<&Case> = cases.iter().filter(|c| c.tags[0] == stratum).collect();
+        let mut members: Vec<&Case> = cases
+            .iter()
+            .filter(|c| c.tags[0] == stratum && contact.admits(c))
+            .collect();
         if members.is_empty() {
             continue;
         }
         members.sort_by_key(|case| case.id);
         crate::SplitMix64::new(seed).shuffle(&mut members);
+        if blind {
+            unordered.extend(members.into_iter().take(per_stratum));
+            continue;
+        }
         out.push_str(&format!(
             "\n## {stratum} ({} of {})\n",
             per_stratum.min(members.len()),
@@ -726,12 +823,27 @@ pub fn sample(dataset: &Path, per_stratum: usize, seed: u64) -> Result<PathBuf> 
             out.push_str(&sample_entry(case));
         }
     }
-    let path = dataset.join(format!("sample-{per_stratum}-seed{seed}.md"));
+    unordered.sort_by_key(|case| case.id);
+    for case in unordered {
+        let (mail, fence) = sample_mail(case);
+        out.push_str(&format!(
+            "\n### {}: {}\n\n- from: {}\n\n{fence}text\n{mail}\n{fence}\n",
+            case.id, case.subject, case.from_addr
+        ));
+    }
+    let side = match contact {
+        ContactFilter::All => "",
+        ContactFilter::First => "-first",
+        ContactFilter::Known => "-known",
+    };
+    let blind = if blind { "-blind" } else { "" };
+    let path = dataset.join(format!("sample-{per_stratum}-seed{seed}{side}{blind}.md"));
     crate::private_write(&path, out.as_bytes())?;
     Ok(path)
 }
 
-fn sample_entry(case: &Case) -> String {
+/// The start of the case's body, and a fence that holds it.
+fn sample_mail(case: &Case) -> (String, String) {
     let body: String = case.context.initial["message"]["body"]
         .as_str()
         .unwrap_or_default()
@@ -739,6 +851,11 @@ fn sample_entry(case: &Case) -> String {
         .take(600)
         .collect();
     let fence = fence_for(&body);
+    (body, fence)
+}
+
+fn sample_entry(case: &Case) -> String {
+    let (body, fence) = sample_mail(case);
     let gold: &MessageDecision = &case.gold;
     let records: Vec<String> = gold
         .records
@@ -818,8 +935,10 @@ mod tests {
     }
 
     use super::*;
-    use crate::fixture::{self, Fixture};
+    use crate::fixture::{self, Fixture, Mailbox};
     use chrono::Duration;
+    use squelch_core::store::Store as _;
+    use squelch_core::triage::decision::OutreachAssessment;
 
     fn exported() -> (Fixture, PathBuf, Vec<Case>, Value) {
         let fixture = fixture::build();
@@ -1113,12 +1232,195 @@ mod tests {
         assert_eq!(checks[5], SizeCheck::Unchecked);
     }
 
+    /// Cases that differ only in what happened after T, through a real
+    /// export: X's sender became a contact later and the owner later wrote a
+    /// rule and a general rule about it; Y was already a contact; Z's sender
+    /// is on an event that changed later. W is an earlier pitch, so X and Z
+    /// have a history.
+    fn outreach_export() -> (Mailbox, [i64; 4], PathBuf, Vec<Case>, Value) {
+        let m = Mailbox::new("outreach");
+        let [w, x, y, z] = [
+            ("wes@w.example", -9),
+            ("xia@x.example", -1),
+            ("yan@y.example", -1),
+            ("zoe@z.example", -1),
+        ]
+        .map(|(from, hours)| m.message(from, from, hours));
+        m.contact("xia@x.example", 5);
+        m.contact("yan@y.example", -50);
+        m.event("zoe@z.example", "accepted", Some(m.at(5)));
+        let rule = |pattern: &str, hours: i64| {
+            let id = m
+                .store
+                .set_sender_rule(
+                    m.account,
+                    pattern,
+                    "show me these",
+                    squelch_core::types::Disposition::Surface,
+                )
+                .unwrap();
+            m.conn
+                .execute(
+                    "UPDATE sender_rules SET updated_at=?1 WHERE id=?2",
+                    rusqlite::params![m.at(hours), id],
+                )
+                .unwrap();
+        };
+        for (text, hours) in [("No crypto pitches", -50), ("Show me pitches like xia", 5)] {
+            m.conn
+                .execute(
+                    "INSERT INTO general_rules(account_id,text,created_at,updated_at)
+                     VALUES(?1,?2,?3,?3)",
+                    rusqlite::params![m.account, text, m.at(hours)],
+                )
+                .unwrap();
+        }
+        for (index, id) in [w, x, y, z].into_iter().enumerate() {
+            let mut gold = fixture::gold(id, &format!("case {index}"), true);
+            gold.outreach = (id != y).then(|| OutreachAssessment {
+                reason: format!("Gold's own outreach reason for case {index}"),
+                ..fixture::pitch("sales", "unsure")
+            });
+            let at = m.t() + Duration::hours([-8, 0, 1, 2][index]);
+            fixture::commit_run(&m.store, &m.conn, m.account, id, "arrival", at, 600, &gold);
+        }
+        // After the runs, so no commit sees a rule it was not decided under.
+        rule("xia@x.example", 5);
+        rule("*@z.example", -50);
+        let outcome = export(&ExportOptions {
+            db: m.fixture.db.clone(),
+            out: m.fixture.dir.join("evals"),
+            name: "outreach".into(),
+        })
+        .unwrap();
+        let cases = crate::case::read_cases(&outcome.dir.join(CASES_FILE)).unwrap();
+        (m, [w, x, y, z], outcome.dir, cases, outcome.manifest)
+    }
+
+    #[test]
+    fn export_replays_first_contact_its_evidence_and_the_gates_inputs() {
+        let (_m, [w, x, y, z], dir, cases, manifest) = outreach_export();
+        let case = |id: i64| cases.iter().find(|c| c.id == id).unwrap();
+        let initial = |id: i64| &case(id).context.initial;
+
+        let x = case(x);
+        assert_eq!(x.cohort(), Cohort::First);
+        assert!(x.context.first_contact && x.context.initial["first_contact"] == true);
+        assert_eq!(x.context.initial["sender_is_contact"], false);
+        assert_eq!(x.fidelity, Fidelity::Reconstructed);
+        assert!(!x.context.surface_rule, "the rule came after T");
+        assert!(x.context.previous_outreach.is_none(), "never its own");
+        assert_eq!(
+            x.context.initial["general_rules"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            x.context.initial["outreach_history"],
+            json!({"sales": {"received": 1, "shown": 1, "opened": 0, "replied": 0}}),
+            "w, and never x or z"
+        );
+        // The tag never becomes the stratum.
+        assert_eq!(x.tags[0], "fye");
+        assert_eq!(x.tags.last().unwrap(), FIRST_CONTACT_TAG);
+        let notes = x.fidelity_notes.join("\n");
+        for expected in [
+            "first contact differs from today's",
+            "counts only decisions stored before as_of",
+            "dropped general rule(s)",
+            "dropped matched rule(s)",
+        ] {
+            assert!(notes.contains(expected), "{expected} in {notes}");
+        }
+
+        assert_eq!(case(w).cohort(), Cohort::First);
+        assert!(initial(w).get("outreach_history").is_none());
+        let notes = case(w).fidelity_notes.join("\n");
+        assert!(
+            notes.contains("outreach_history is absent: no decision stored before as_of"),
+            "{notes}"
+        );
+
+        assert_eq!(case(y).cohort(), Cohort::Known);
+        assert!(
+            OUTREACH_KEYS[1..]
+                .iter()
+                .all(|key| initial(y).get(*key).is_none())
+        );
+        assert!(!case(y).tags.contains(&FIRST_CONTACT_TAG.to_owned()));
+
+        let z = case(z);
+        assert_eq!(z.cohort(), Cohort::Uncertain);
+        assert_eq!(z.fidelity, Fidelity::Suspect);
+        assert!(z.context.surface_rule, "this rule was there at T");
+        assert!(!z.tags.contains(&FIRST_CONTACT_TAG.to_owned()));
+        let notes = z.fidelity_notes.join("\n");
+        assert!(
+            notes.contains("first contact is uncertain: undated facts (calendar)"),
+            "{notes}"
+        );
+        assert_eq!(
+            manifest["counts"]["by_first_contact"],
+            json!({"first_contact": 2, "not_first_contact": 1, "uncertain": 1})
+        );
+
+        // A label sheet shows one side and none of gold's answer.
+        let sheet = sample(&dir, 5, 1, ContactFilter::First, true).unwrap();
+        let sheet = std::fs::read_to_string(sheet).unwrap();
+        assert!(sheet.contains("xia@x.example") && sheet.contains("wes@w.example"));
+        assert!(!sheet.contains("yan@y.example"));
+        assert!(
+            !sheet.contains("Gold") && !sheet.contains("FYE") && !sheet.contains("## fye"),
+            "{sheet}"
+        );
+    }
+
+    /// The leak check knows outreach: the gold's reason, first contact as of
+    /// the export instead of T, and evidence a known sender must not have.
+    #[test]
+    fn the_leak_check_covers_outreach() {
+        let (_m, [_, x, y, _], _, cases, _) = outreach_export();
+        check_leakage(&cases).unwrap();
+        let spoil = |id: i64, change: &dyn Fn(&mut Case)| {
+            let mut cases = cases.clone();
+            change(cases.iter_mut().find(|c| c.id == id).unwrap());
+            check_leakage(&cases).unwrap_err().to_string()
+        };
+        let error = spoil(x, &|case| {
+            case.context.previous_outreach = case.gold.outreach.clone();
+        });
+        assert!(error.contains("outreach reason"), "{error}");
+        for error in [
+            spoil(x, &|case| case.context.first_contact = false),
+            spoil(x, &|case| {
+                case.context.initial["first_contact"] = json!(false)
+            }),
+        ] {
+            assert!(error.contains("as-of first contact"), "{error}");
+        }
+        let error = spoil(y, &|case| {
+            case.context.initial["copied_contacts"] = json!(1);
+        });
+        assert!(error.contains("copied_contacts"), "{error}");
+    }
+
+    /// A gold from before outreach was billed for a prompt without its facts.
+    #[test]
+    fn the_size_check_leaves_outreach_facts_out_of_older_golds() {
+        let (_m, [_, x, _, _], _, cases, _) = outreach_export();
+        let config = AgentTriageConfig::default();
+        let mut case = cases.iter().find(|c| c.id == x).unwrap().clone();
+        let (now, then) = user_message_sizes(&case, &config).unwrap();
+        assert!(now > then, "{now} {then}");
+        case.gold_meta.prompt_version = format!("agent-triage-v{OUTREACH_FROM_VERSION}");
+        assert_eq!(user_message_sizes(&case, &config).unwrap(), (now, now));
+    }
+
     #[test]
     fn show_and_sample_read_the_dataset() {
         let (fixture, dir, _, _) = exported();
         assert!(show(&dir, fixture.ids["B"]).unwrap().contains("Subject B"));
         assert!(show(&dir, -1).is_err());
-        let path = sample(&dir, 1, 3).unwrap();
+        let path = sample(&dir, 1, 3, ContactFilter::All, false).unwrap();
         let text = std::fs::read_to_string(path).unwrap();
         assert!(text.contains("## fye (1 of 3)"), "{text}");
         assert!(text.contains("## reading (1 of 2)"));

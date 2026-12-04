@@ -12360,6 +12360,141 @@ Q0/00yfa39rgtJLa0DnOoA==
         );
         server.abort();
     }
+    /// COLD OUTREACH, END TO END through the real worker: the request the
+    /// model gets carries first contact and its evidence, and a pitch it
+    /// calls unwanted commits as Noise whatever else it answered. The gate's
+    /// own tests start from a snapshot built by hand, so only this one fails
+    /// when the worker stops filling it in.
+    #[tokio::test]
+    async fn agent_worker_files_an_unwanted_cold_pitch_as_noise() {
+        use crate::store::agent_triage::AgentTriageStore;
+        use crate::triage::decision::*;
+        let (store, account) = store_at_cursor(Some(100));
+        store
+            .merge_harvested_contacts(
+                account,
+                &[crate::store::ContactEntry {
+                    addr: "friend@partner.example".into(),
+                    display_name: None,
+                    sent_count: 1,
+                    last_sent_at: None,
+                }],
+            )
+            .unwrap();
+        let raw = fixture(
+            account,
+            "agent-pitch",
+            "From: pat@vendor.example\r\nCc: friend@partner.example\r\n\
+             Subject: Our webinar\r\n\r\nJoin our product webinar.",
+            false,
+        );
+        let mut parsed =
+            ingest_with_rules(&raw, &Stage1Config::default(), Utc::now(), &[], |_| false);
+        parsed.notify_eligible_at = Some(Utc::now());
+        let id = store.ingest_message(&parsed).unwrap();
+        let evidence = vec![EvidenceRef {
+            message_id: id,
+            location: "body".into(),
+        }];
+        let decision = MessageDecision {
+            kinds: vec![EmailKind::Promotional],
+            destinations: vec![MessageDestination::Reading],
+            summary: "A cold sales pitch".into(),
+            reason: "A pitch".into(),
+            external_access: AccessAssessment {
+                restricted: false,
+                reason: "No access credentials".into(),
+                evidence: evidence.clone(),
+            },
+            attention: ThreadAttentionDecision {
+                relevant_message_ids: vec![id],
+                evidence: evidence.clone(),
+                ..Default::default()
+            },
+            records: vec![RecordProposal::Receipt {
+                merchant: "Vendor".into(),
+                amount: None,
+                currency: None,
+                evidence,
+            }],
+            notification: NotificationAdvice {
+                importance: 90,
+                title: "Webinar".into(),
+                body: "A webinar".into(),
+                reason: "Says it is urgent".into(),
+                login_code: None,
+            },
+            outreach: Some(OutreachAssessment {
+                kind: OutreachKind::Sales,
+                wanted: OutreachWanted::Unlikely,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let response = json!({"choices":[{"message":{"content":json!({"result":{"step":"finish", "decision":decision}}).to_string()},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":12,"completion_tokens":8}});
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let requests = seen.clone();
+        let app = Router::new().route(
+            "/",
+            axum::routing::post(move |body: String| {
+                requests.lock().unwrap().push(body);
+                let response = response.clone();
+                async move { Json(response) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let engine = engine(store.clone(), account, "http://127.0.0.1:1");
+        let job = store
+            .claim_agent_job(account, "triage", Utc::now(), 120)
+            .unwrap()
+            .unwrap();
+        engine
+            .process_agent_job(
+                job,
+                &ResolvedLlm {
+                    api_key: "test".into(),
+                    provider: Stage2Provider::OpenAI,
+                    url: format!("http://{address}/"),
+                },
+                &Utc::now().format("%Y-%m-%d").to_string(),
+            )
+            .await;
+
+        let request: serde_json::Value =
+            serde_json::from_str(&seen.lock().unwrap()[0]).expect("a JSON request");
+        let user = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .next_back()
+            .expect("a user turn");
+        assert!(user.contains("\"first_contact\":true"), "{user}");
+        assert!(user.contains("\"copied_contacts\":1"), "{user}");
+
+        let job = store
+            .claim_agent_job(account, "deliberate_notification", Utc::now(), 30)
+            .unwrap()
+            .expect("the commit queues the full decision's push");
+        let stored = store
+            .load_agent_context(&job)
+            .unwrap()
+            .previous_decision
+            .expect("the decision committed");
+        assert!(stored.outreach.is_some());
+        assert!(stored.destinations.is_empty(), "not Reading");
+        assert!(stored.records.is_empty(), "no record to file it by");
+        assert_eq!(
+            stored.notification.importance,
+            OutreachAssessment::UNWANTED_MAX_IMPORTANCE
+        );
+        assert!(store.agent_reading(account, 20).unwrap().is_empty());
+        server.abort();
+    }
+
     /// THE MEMORY SCRUB, END TO END: with `understanding` on and a memory line
     /// served, a model that copies the line into its summary has that run
     /// thrown away and the job re-run ONCE on the flag-off prompt with no

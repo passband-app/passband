@@ -9,6 +9,7 @@ pub mod case;
 pub mod export;
 #[cfg(test)]
 mod fixture;
+pub mod outreach;
 pub mod pricing;
 pub mod report;
 pub mod run;

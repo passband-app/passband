@@ -633,7 +633,7 @@ mod zones;
 pub use self::agent_triage::{
     ACCESS_BUDGET_KEY, ARCHIVE_ACCESS_BUDGET_KEY, ARCHIVE_ACCESS_OUTSTANDING_MAX,
     ARCHIVE_SURFACE_CAP, AccessProgress, ArchiveAccessCaps, BACKGROUND_BUDGET_KEY,
-    READING_BOARD_DAYS, READING_BOARD_MAX,
+    READING_BOARD_DAYS, READING_BOARD_MAX, first_contact_facts,
 };
 pub use self::calendar::EventMatch;
 use self::migrate::migrate;
@@ -1901,6 +1901,14 @@ impl Store for SqliteStore {
         addr: &str,
     ) -> Result<Option<serde_json::Value>> {
         self.relationship_context(account_id, addr)
+    }
+
+    fn outreach_evidence(
+        &self,
+        account_id: AccountId,
+        message_id: i64,
+    ) -> Result<crate::store::agent_triage::OutreachEvidence> {
+        agent_triage::outreach_evidence_conn(&*self.lock()?, account_id, message_id)
     }
 
     fn drain_relationship_dirty(&self, account_id: AccountId, max: usize) -> Result<usize> {

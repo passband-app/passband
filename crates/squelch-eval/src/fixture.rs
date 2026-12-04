@@ -391,6 +391,156 @@ pub fn build() -> Fixture {
     }
 }
 
+/// An empty mailbox on a temp file, for staging one as-of rule at a time.
+/// Every case's T is [`Mailbox::t`]; write facts on either side of it.
+pub struct Mailbox {
+    pub fixture: Fixture,
+    pub store: SqliteStore,
+    pub conn: Connection,
+    pub account: i64,
+}
+
+impl Mailbox {
+    pub fn new(tag: &str) -> Self {
+        let dir = temp_dir(tag);
+        let db = dir.join("live.db");
+        let store = SqliteStore::open(&db).unwrap();
+        let account = store.ensure_account("owner@acme.example").unwrap();
+        let conn = Connection::open(&db).unwrap();
+        Self {
+            fixture: Fixture {
+                dir,
+                db,
+                t0: "2026-09-21T10:00:00Z".parse().unwrap(),
+                ids: BTreeMap::new(),
+                kept_rule: 0,
+                dropped_rule: 0,
+            },
+            store,
+            conn,
+            account,
+        }
+    }
+
+    pub fn t(&self) -> DateTime<Utc> {
+        self.fixture.t0 + Duration::hours(1)
+    }
+
+    /// `hours` from T, as the store writes it.
+    pub fn at(&self, hours: i64) -> String {
+        ts(self.t() + Duration::hours(hours))
+    }
+
+    /// A message ingested `hours` from T, sent by the owner when `from` is
+    /// their own address.
+    pub fn message(&self, from: &str, thread: &str, hours: i64) -> i64 {
+        let at = self.t() + Duration::hours(hours);
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        let id = self
+            .store
+            .upsert_message(&NewMessage {
+                account_id: self.account,
+                gmail_msg_id: format!("gmail-{count}"),
+                thread_id: thread.into(),
+                from_addr: from.into(),
+                from_name: None,
+                subject: format!("Hello {count}"),
+                received_at: at,
+                snippet: String::new(),
+                body: format!("Synthetic message {count} from {from}."),
+                body_html: None,
+                is_sent: from == "owner@acme.example",
+                is_spam: false,
+                to_addrs: None,
+                cc_addrs: None,
+                bcc_addrs: None,
+                list_unsubscribe: None,
+                list_unsub_one_click: false,
+                auth_pass: None,
+                sender_signals: None,
+            })
+            .unwrap();
+        self.conn
+            .execute(
+                "INSERT INTO triage(account_id,message_id,created_at) VALUES(?1,?2,?3)",
+                params![self.account, id, ts(at)],
+            )
+            .unwrap();
+        id
+    }
+
+    /// A contact dated `hours` from T.
+    pub fn contact(&self, addr: &str, hours: i64) {
+        self.undated_contact(addr, &self.at(hours));
+    }
+
+    pub fn undated_contact(&self, addr: &str, first_seen: &str) {
+        self.conn
+            .execute(
+                "INSERT INTO contacts(account_id,addr,sent_count,first_seen) VALUES(?1,?2,1,?3)",
+                params![self.account, addr, first_seen],
+            )
+            .unwrap();
+    }
+
+    /// The owner's own event with `guest` on it, last changed `updated`.
+    pub fn event(&self, guest: &str, response: &str, updated: Option<String>) {
+        let id = format!("{guest}-{response}");
+        self.conn
+            .execute(
+                "INSERT INTO calendar_events(account_id,calendar_id,event_id,status,starts_at,
+                   start_sort,all_day,organizer_email,self_response,updated_at)
+                 VALUES(?1,'c',?2,'confirmed','2026-09-30','2026-09-30',1,'host@x.example',?3,?4)",
+                params![self.account, id, response, updated],
+            )
+            .unwrap();
+        self.conn
+            .execute(
+                "INSERT INTO calendar_event_guests(account_id,calendar_id,event_id,position,email,response)
+                 VALUES(?1,'c',?2,0,?3,'accepted')",
+                params![self.account, id, guest],
+            )
+            .unwrap();
+    }
+
+    /// A stored decision that assessed `id` as outreach, `hours` from T.
+    pub fn pitch(&self, id: i64, hours: i64, fye: bool) {
+        let mut decision = gold(id, "pitch", fye);
+        decision.outreach = Some(pitch("sales", "unsure"));
+        self.conn
+            .execute(
+                "INSERT INTO agent_message_decisions(account_id,message_id,revision,decision_json,decided_at)
+                 VALUES(?1,?2,1,?3,?4)",
+                params![
+                    self.account,
+                    id,
+                    serde_json::to_string(&decision).unwrap(),
+                    self.at(hours)
+                ],
+            )
+            .unwrap();
+    }
+
+    pub fn facts(&self, id: i64) -> crate::asof::ReplayedFacts {
+        crate::asof::FirstContactReplay::open(&self.fixture.db)
+            .unwrap()
+            .facts(self.account, id, self.t())
+            .unwrap()
+    }
+}
+
+pub fn pitch(kind: &str, wanted: &str) -> squelch_core::triage::decision::OutreachAssessment {
+    serde_json::from_value(json!({
+        "kind": kind, "shape": "templated", "follow_up": false, "wanted": wanted,
+        "reason": "A stranger offering something to the owner", "claimed_role": null,
+        "claimed_organization": null,
+    }))
+    .unwrap()
+}
+
 #[derive(Clone)]
 pub enum Reply {
     Valid,
@@ -495,6 +645,7 @@ pub fn run_options(dataset: &std::path::Path, url: &str) -> RunOptions {
         sample_total: None,
         sample_floor: crate::run::SAMPLE_FLOOR,
         fidelity: FidelityFilter::Reconstructed,
+        contact: Default::default(),
         cases: Vec::new(),
         effort: None,
         yes: true,

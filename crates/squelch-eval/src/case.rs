@@ -45,6 +45,34 @@ pub struct GoldMeta {
     pub decided_at: DateTime<Utc>,
 }
 
+/// What export established about first contact. The facts themselves are in
+/// the case's `context`, where the agent and the gate read them; this says
+/// they are as of T, and how far to trust them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutreachFacts {
+    /// Equals `context.first_contact`.
+    pub first_contact: bool,
+    /// Undated facts (`asof::Undated`) that would have made the sender known.
+    /// Not empty: first contact at T is a guess, and reports set the case
+    /// aside.
+    #[serde(default)]
+    pub uncertain: Vec<String>,
+}
+
+/// Which side of first contact a case is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cohort {
+    /// First contact at T.
+    First,
+    /// Not first contact: outreach can never apply, so this is the control.
+    Known,
+    /// First contact rests on an undated fact.
+    Uncertain,
+    /// From a dataset exported before the as-of outreach facts. Its context
+    /// says nothing about first contact, or says it as of export.
+    Unmeasured,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Case {
     /// The target message id.
@@ -56,14 +84,57 @@ pub struct Case {
     pub fidelity: Fidelity,
     pub fidelity_notes: Vec<String>,
     /// `tags[0]` is the stratum ([`STRATA`]); then every other label that
-    /// applies, in [`STRATA`] order, then `thread` for a multi-message thread.
+    /// applies, in [`STRATA`] order, then `thread` for a multi-message thread,
+    /// then [`FIRST_CONTACT_TAG`] for [`Cohort::First`].
     pub tags: Vec<String>,
+    /// None for a dataset exported before outreach was replayed
+    /// ([`Cohort::Unmeasured`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outreach: Option<OutreachFacts>,
     pub context: ContextSnapshot,
     pub gold: MessageDecision,
     pub gold_meta: GoldMeta,
     pub subject: String,
     pub from_addr: String,
 }
+
+/// Never `tags[0]`, so it changes no stratum.
+pub const FIRST_CONTACT_TAG: &str = "first_contact";
+
+impl Case {
+    pub fn cohort(&self) -> Cohort {
+        match &self.outreach {
+            None => Cohort::Unmeasured,
+            Some(facts) if !facts.uncertain.is_empty() => Cohort::Uncertain,
+            Some(facts) if facts.first_contact => Cohort::First,
+            Some(_) => Cohort::Known,
+        }
+    }
+
+    /// The case as a build from before cold outreach would have exported it:
+    /// the same mail, tags and gold, with no outreach fact in its context.
+    pub fn without_outreach(&self) -> Self {
+        let mut case = self.clone();
+        case.outreach = None;
+        case.context.first_contact = false;
+        case.context.surface_rule = false;
+        case.context.previous_outreach = None;
+        if let Some(initial) = case.context.initial.as_object_mut() {
+            for key in OUTREACH_KEYS {
+                initial.remove(key);
+            }
+        }
+        case
+    }
+}
+
+/// What `snapshot()` adds to the prompt's `initial` for cold outreach.
+pub const OUTREACH_KEYS: [&str; 4] = [
+    "first_contact",
+    "outreach_history",
+    "sender_organisation",
+    "copied_contacts",
+];
 
 /// Strata in precedence order: a case's stratum is the first that applies.
 pub const STRATA: [&str; 8] = [
@@ -123,6 +194,9 @@ pub fn prompt_version_number(version: &str) -> Option<u32> {
 /// Condensation of the initial context shipped with prompt v4.
 pub const CONDENSED_FROM_VERSION: u32 = 4;
 
+/// Cold outreach shipped with prompt v28. Earlier prompts never assess it.
+pub const OUTREACH_FROM_VERSION: u32 = 28;
+
 pub fn read_cases(path: &Path) -> Result<Vec<Case>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     text.lines()
@@ -147,6 +221,41 @@ pub fn first_user_message(context: &ContextSnapshot) -> Result<String> {
 mod tests {
     use super::*;
     use squelch_core::triage::decision::{AuthAssessment, AuthKind};
+
+    /// A dataset from before outreach still reads, and reads as unmeasured:
+    /// even one whose context happens to say first contact, because an
+    /// interim build wrote that as of the export, not as of T.
+    #[test]
+    fn an_old_dataset_reads_as_unmeasured() {
+        let mut old = serde_json::json!({
+            "id": 1, "thread_id": "t", "as_of": "2026-09-21T10:00:00Z", "trigger": "arrival",
+            "fidelity": "exact", "fidelity_notes": [], "tags": ["fye"],
+            "context": {"account_id": 1, "message_id": 1, "thread_id": "t", "initial": {},
+                "source_message_ids": [1], "thread_revisions": {}, "rule_ids": [], "memory": []},
+            "gold": MessageDecision::default(),
+            "gold_meta": {"model": "m", "prompt_version": "agent-triage-v20", "model_turns": 1,
+                "tool_calls": 0, "usage": [], "decided_at": "2026-09-21T10:00:00Z"},
+            "subject": "s", "from_addr": "a@b.example",
+        });
+        let read =
+            |value: &serde_json::Value| -> Case { serde_json::from_value(value.clone()).unwrap() };
+        let case = read(&old);
+        assert!(!case.context.first_contact && case.context.previous_outreach.is_none());
+        assert_eq!(case.cohort(), Cohort::Unmeasured);
+        old["context"]["first_contact"] = true.into();
+        assert_eq!(read(&old).cohort(), Cohort::Unmeasured);
+        for (facts, cohort) in [
+            (serde_json::json!({"first_contact": true}), Cohort::First),
+            (serde_json::json!({"first_contact": false}), Cohort::Known),
+            (
+                serde_json::json!({"first_contact": true, "uncertain": ["calendar"]}),
+                Cohort::Uncertain,
+            ),
+        ] {
+            old["outreach"] = facts;
+            assert_eq!(read(&old).cohort(), cohort);
+        }
+    }
 
     #[test]
     fn stratum_is_the_first_label_and_other_only_stands_alone() {

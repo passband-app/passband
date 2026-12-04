@@ -65,6 +65,9 @@ pub struct Ruling {
 pub struct Adjudications {
     accepted: HashMap<i64, Accepted>,
     empty: Accepted,
+    /// The owner's outreach labels. Not rulings on gold: the outreach section
+    /// reads them, and nothing else does.
+    pub labels: crate::outreach::Labels,
 }
 
 impl Adjudications {
@@ -93,13 +96,16 @@ impl Adjudications {
         }
         Self {
             accepted,
-            empty: Accepted::new(),
+            ..Default::default()
         }
     }
 
     pub fn load(dataset: &Path) -> Result<Self> {
         let rulings: Vec<Ruling> = read_lines(&dataset.join(ADJUDICATIONS_FILE))?;
-        Ok(Self::from_rulings(&rulings))
+        Ok(Self {
+            labels: crate::outreach::load_labels(dataset)?,
+            ..Self::from_rulings(&rulings)
+        })
     }
 
     pub fn for_case(&self, case: i64) -> &Accepted {
@@ -387,6 +393,7 @@ pub struct Report {
     pub gold_label: String,
     /// Lines printed after the header (hints).
     pub notes: Vec<String>,
+    pub outreach: crate::outreach::OutreachReport,
 }
 
 fn sum_usage(calls: &[Usage]) -> [f64; 4] {
@@ -727,6 +734,8 @@ pub fn build(
         None => None,
     };
     let cases: &[Case] = reference.as_ref().map_or(all_cases, |r| &r.cases);
+    // Labels are about the mail, not about gold, so they stand either way.
+    let labels = &adjudications.labels;
     let adjudications = if reference.is_some() {
         &no_rulings
     } else {
@@ -902,6 +911,23 @@ pub fn build(
         }
         report.breakdown.insert(stats.name.clone(), table);
     }
+    // `report.runs` is `runs` in order, then the self-agreement row.
+    let second = reference.as_ref().and_then(|r| r.self_agreement.as_ref());
+    let scored: Vec<(&RunData, &RunStats)> = runs
+        .iter()
+        .chain(second)
+        .zip(&report.runs)
+        .filter(|(_, stats)| stats.role != Role::Reference)
+        .collect();
+    report.outreach = crate::outreach::build(
+        all_cases,
+        &by_id,
+        &scored,
+        labels,
+        options.baseline.as_deref(),
+        options.diff.as_deref(),
+        options.seed,
+    );
     if options.texts.is_some() && options.diff.is_none() {
         bail!("--texts reads one run's text; name it with --diff RUN");
     }
@@ -1387,6 +1413,7 @@ pub fn render(report: &Report) -> String {
             let _ = writeln!(out, "| {group} | {n} | {} | {harm:.2} |", cells.join(" | "));
         }
     }
+    out.push_str(&crate::outreach::render(&report.outreach, against));
     if let Some(run) = &report.diff_run {
         let _ = writeln!(
             out,
@@ -1601,6 +1628,7 @@ mod tests {
             fidelity: Fidelity::Exact,
             fidelity_notes: Vec::new(),
             tags: vec![stratum.into()],
+            outreach: None,
             context: ContextSnapshot {
                 account_id: 1,
                 message_id: id,

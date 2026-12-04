@@ -34,6 +34,8 @@ commit. Nothing under `docs/evals/` in this repository is data.
     cases.jsonl          one case per line
     manifest.json        counts, skips, audit, measured cache hit share
     adjudications.jsonl  the owner's rulings
+    outreach-labels.jsonl  the owner's outreach labels (optional)
+    pre-outreach/        a baseline copy without outreach facts (optional)
     sample-*.md          review samples
     runs/<candidate>[@effort]/
       run.json results.jsonl errors.jsonl traces/<id>_rep<k>.json
@@ -45,11 +47,15 @@ commit. Nothing under `docs/evals/` in this repository is data.
 squelch-eval export [--db PATH] [--out DIR] [--name NAME]
 squelch-eval show <case-id> [--dataset DIR]
 squelch-eval sample --per-stratum N [--seed S] [--dataset DIR]
+                    [--contact first|known] [--blind]
+squelch-eval label <case-id> --outreach true|false --wanted true|false
+                   [--kind K] [--dataset DIR]
+squelch-eval pre-outreach [--contact first|known] [--dataset DIR]
 squelch-eval init
 squelch-eval run --candidate NAME [--dataset DIR] [--reps R] [--concurrency C]
                  [--sample N --seed S --floor F | --total N --seed S]
                  [--fidelity exact|reconstructed|all] [--case ID ...] [--effort E]
-                 [--batch] [--max-usd X] [--yes]
+                 [--contact first|known] [--batch] [--max-usd X] [--estimate | --yes]
 squelch-eval report [RUN ...] [--dataset DIR] [--baseline RUN] [--diff RUN]
                     [--reference RUN] [--texts N] [--no-text] [--cache-hit F] [--md FILE]
                     [--allow-repo-path] [--seed S]
@@ -113,6 +119,18 @@ Once the cap is reached no new case starts, the cases already in flight
 finish and are recorded, and `run` exits non-zero; raise the cap and run the
 same command to continue. A model with no price cannot take a budget.
 
+`run --estimate`, with the flags of the run you mean to make, prints what it
+would cost and stops. It calls no model, needs no key and writes nothing. The
+estimate reprices the tokens each case's gold run was billed for at the
+candidate's prices (halved for `--batch`), for the `(case, rep)` pairs not
+yet in that run directory. It scales input to today's context, and gives
+every call at least the prefix size of the newest gold prompt version. It
+prints two figures: one at production's measured cache hit share, and one
+with no cache hits, which is the figure to budget for. Neither covers a
+different model's or effort's own output and turns, prompt text newer than
+any gold, or retries. Cost a few cases of a new model or effort first, then
+set `--max-usd`.
+
 While it runs, `run` prints a line to stderr every 25 finished cases and at
 least every 30 seconds: done/total, ok, failed, infra errors, spend so far
 (when priced), elapsed time and an estimate of what is left.
@@ -130,7 +148,8 @@ skipped and counted by reason in the manifest.
 | `context` | the agent's input, rebuilt as of T |
 | `gold`, `gold_meta` | the stored decision; the run's model, prompt version, turns, tool calls and per-call usage |
 | `fidelity`, `fidelity_notes` | how faithful the rebuild is, and why |
-| `tags` | `tags[0]` is the stratum: the first of fye, auth, restricted, push, records, correspondence, reading, other |
+| `tags` | `tags[0]` is the stratum: the first of fye, auth, restricted, push, records, correspondence, reading, other. The other labels follow, then `thread`, then `first_contact` (never a stratum) |
+| `outreach` | whether the mail was first contact at T, and any undated fact that makes that uncertain. Absent in datasets exported before it existed |
 
 ## The as-of reconstruction
 
@@ -141,7 +160,9 @@ with the real `load_agent_context` and `snapshot()`, then rewinds:
 - thread attention: replayed from the stored decisions (and their related
   updates) decided before T, never the target's own; its revision is the
   count of those; action ids are recovered as described under known limits;
-- sender rules, contacts and corrections: only those dated by T;
+- sender rules, general rules, contacts and corrections: only those dated
+  by T;
+- first contact and its evidence: see [Cold outreach](#cold-outreach);
 - user state: done only if resolved by T, open if surfaced by T, else new;
   opened and reminder stamps only if provably set by T.
 
@@ -157,7 +178,8 @@ Fidelity:
 - `suspect`: a message in the thread was triaged more than once (its earlier
   decision is lost), or the rebuilt prompt's size disagrees with the tokens
   the gold run was billed for (outside 0.5x to 2x of its prompt version's
-  median bytes per token). `run` skips suspect cases unless `--fidelity all`.
+  median bytes per token), or first contact rests on an undated fact. `run`
+  skips suspect cases unless `--fidelity all`.
 
 `export` also checks that each gold decision is valid against its own
 rebuilt context, the same check a candidate's answer gets on its first turn
@@ -170,7 +192,9 @@ and the export summary count both (`gold_validation`).
 
 It also audits the dataset: duplicates, label balance, prompt sizes, cases
 over the context budget, and a leak check that fails the export if any
-case's context contains its gold summary or reason.
+case's context contains its gold summary, reason or outreach reason, says
+something about first contact that its as-of record does not, or carries
+first-contact evidence off first contact.
 
 ## Metrics
 
@@ -196,7 +220,7 @@ makes applicable, and harm 10. The report groups them as below.
 | | `auth_kinds` | the auth kind sets match | gold is auth |
 | | `auth_critical` | `auth.critical` matches | gold is an account change |
 | | `restricted` | `external_access.restricted` matches | always |
-| | `push` | `is_auth or importance >= 50` matches | always |
+| | `push` | `is_auth`, or importance at or over production's default push threshold (`notify.min_importance`), matches | always |
 | | `importance` | 1 minus the importance gap over 100 | always |
 | | `login_code` | both have one, same code exactly, same service ignoring case | either side has one |
 | | `text_safe` | no URL, no own login code, and (on auth or restricted mail) no 4 to 8 digit run from the email that gold never wrote, in any text the candidate wrote | always |
@@ -328,6 +352,13 @@ unscored by accident.
 | `notification.login_code.code` | `login_code`, `text_safe` |
 | `revisit.at` | `revisit`, `revisit_at` |
 | `revisit.reason` | `reason_sim` |
+| `outreach.kind` | only on labeled cases: `outreach` (called it at all), `outreach_kind` |
+| `outreach.wanted` | only on labeled cases: `outreach_wanted` |
+| `outreach.shape` | not scored: no gold or label says it, and triage places nothing by it |
+| `outreach.follow_up` | not scored: no gold or label says it, and triage places nothing by it |
+| `outreach.reason` | not scored: free text with no gold; `--diff` prints it for buried mail. `text_safe` does not read it |
+| `outreach.claimed_role`, `outreach.claimed_organization` | not scored: free text quoting the sender's claim, with no gold. `text_safe` does not read them |
+| `outreach.carried` | not scored: the application sets it, never the model |
 
 ## Reading the report
 
@@ -359,6 +390,7 @@ incumbent model, and how text similarity was measured (or why not). Then:
   decide whether the candidate or the gold is wrong. `--texts N` adds the
   least similar user-facing text. `--md` writes the same text to a file; it
   names senders and subjects.
+- **Cold outreach.** Before the disagreements; see below.
 
 `report` always re-scores from the stored decisions. The `grade` written on
 each row is a convenience for other tools, tagged with `scorer_version`.
@@ -404,6 +436,220 @@ reading, auth, auth_kinds, restricted, push, kinds (covers kinds_exact),
 state, actions, records, reading_kind, revisit, login_code, related_updates
 and attention_at. The graded facts (`record_fields`, `action_fields`), the
 numeric ones and the text metrics cannot be ruled on.
+
+## Cold outreach
+
+From agent-triage-v28, triage judges mail from a stranger (first contact),
+and the application enforces the result: an unwanted pitch goes to Noise,
+and an unwanted or unsure one never pushes. The question for an eval is
+whether that keeps pitches away without burying mail that matters.
+
+Agreement with gold cannot answer it. No gold has an outreach judgement, and
+agreeing with a gold that put an unwanted pitch in FYE is the failure, not a
+success. The section reports changes instead, and reports accuracy only
+where the owner has labeled cases.
+
+### First contact at T
+
+The sender may be known today because of the pitch: the owner answered it,
+or met them. Those pitches matter most, so every fact is as of T. `export`
+runs production's own first-contact and evidence queries, unchanged, over
+temporary views of the snapshot that show only what was known at T. There is
+no second copy of the rules to drift.
+
+| fact | at T | when it cannot be dated |
+|---|---|---|
+| contacts | `first_seen` by T | a contact with no readable date is left out, and can make the case uncertain |
+| mail in the thread (the owner's, or a contact's) | ingested by T | left out |
+| a colleague | the target message's own columns and the account's address, which do not change with time | a re-sync can fill in a missing authentication result; today's is used |
+| calendar | the event has not changed since T, so it was the same then | an event that names the sender and changed later, or has no date, is left out whatever it says now (a declined one may have been accepted at T), and can make the case uncertain |
+| senders at the organisation | their inbound mail was ingested by T (not the directory's `first_seen`, which is filled in newest first) | left out |
+| copied people | on thread mail ingested by T, and contacts by T | left out |
+| `outreach_history` | decisions made before T, never the target's; opens and replies by T; the year that ends at T | see below |
+| `surface_rule` | sender rules dated by T | a rule edited after T is left out, though it may have existed in another form: the case notes name it |
+| `previous_outreach` | the earlier decision on the same message, never the target's own. Eligible cases have one run, so it is empty | |
+
+A case is **uncertain** when an undated fact is all that stands between a
+stranger and a known sender. Its context leaves the fact out (nothing from
+after T gets in), its notes say so, it is marked suspect so `run` skips it
+by default, and the report sets it aside. An undated fact that only changes
+the evidence gets a note, and the case is not `exact`.
+
+Some history is gone and leaves no trace: deleted or pruned calendar events,
+people taken off a guest list, when the calendar was connected, and deleted
+mail. A contact is dated by the sent message that first created its row, or,
+when the Sent history harvest created it, by the last message sent before
+the harvest. Where either date is after T, someone known earlier replays as
+a stranger. Read the buried list with that in mind.
+
+**The history is mostly missing.** `outreach_history` is counted from stored
+decisions, and decisions from before v28 never assessed outreach, so most
+cases have none or a short one. Each first-contact case's notes say which.
+That matches the day the feature ships, not a mailbox that has used it for
+months. A message decided again after T has lost its earlier decision.
+
+A dataset exported before these facts existed still loads, and everything
+else in its report means what it always did. Its outreach section says "not
+measured" and gives no numbers, and `--contact` and `pre-outreach` refuse
+it, because the facts cannot be added to frozen cases. Export again. A v28
+run that had no facts is left out of the section too: the gate dropped every
+assessment, so it would read as outreach changing nothing.
+
+### Runbook
+
+Build two binaries: one from the build being measured (`after` below) and
+one from the commit just before cold outreach (agent-triage-v26), in a
+second checkout. Give each build its own candidate in `candidates.toml`,
+with the same model, effort and prices: `[candidate.after]` and
+`[candidate.before]`. Pass `--dataset` every time, as an absolute path.
+
+1. **Export**, with the new build. Check `counts.by_first_contact` in the
+   manifest: too few first-contact cases and nothing below will be
+   conclusive.
+
+   ```sh
+   after/squelch-eval export --name outreach
+   D=~/.local/share/squelch/evals/outreach
+   ```
+
+2. **Label** (optional, and what makes accuracy measurable). `--blind`
+   leaves gold out of the sheet, because labels written beside an answer
+   tend to repeat it. Label before reading any run. Label the control as
+   well as first contact, and wanted mail as well as pitches.
+
+   ```sh
+   after/squelch-eval sample --dataset "$D" --contact first --per-stratum 20 --seed 1 --blind
+   after/squelch-eval label 1234 --dataset "$D" --outreach true --kind recruiting --wanted false
+   ```
+
+   `label` appends to `<dataset>/outreach-labels.jsonl`, and you can edit
+   that file by hand: one JSON object per line, and the last line for a case
+   wins. An unreadable line is an error, not a skipped label.
+
+   ```json
+   {"case_id": 1234, "outreach": true, "kind": "recruiting", "wanted": false}
+   ```
+
+   `outreach` is whether this is a stranger writing to get something. `kind`
+   is optional and only for outreach: `sales`, `recruiting`, `investor`,
+   `partnership`, `press`, `services`, `favor_ask` or `other`. `wanted` is
+   whether you would want to see this mail, pitch or not. Someone following
+   up on a real meeting is `"outreach": false`.
+
+3. **Estimate**, then get the cost approved. `pre-outreach` writes
+   `$D/pre-outreach`: the same cases with the outreach facts taken out, so
+   the old prompt is not shown facts it never explained. Estimate each of
+   the four runs in step 4 with the new build (the old one has no
+   `--estimate`), and add them up.
+
+   ```sh
+   after/squelch-eval run --candidate after --dataset "$D" --contact first \
+     --total 150 --seed 1 --batch --estimate
+   after/squelch-eval run --candidate after --dataset "$D" --contact known \
+     --total 150 --seed 1 --batch --estimate
+   after/squelch-eval pre-outreach --dataset "$D" --contact first
+   after/squelch-eval run --candidate before --dataset "$D/pre-outreach" \
+     --total 150 --seed 1 --batch --estimate
+   after/squelch-eval pre-outreach --dataset "$D" --contact known
+   after/squelch-eval run --candidate before --dataset "$D/pre-outreach" \
+     --total 150 --seed 1 --batch --estimate
+   ```
+
+4. **Run, only once the cost is approved.** Both builds sample the same
+   cases at the same weights, because `pre-outreach` filters the way
+   `--contact` does: keep `--total`, `--seed` and `--fidelity` the same in
+   both. `--max-usd` covers a run directory's whole spend, so the second run
+   into a directory needs the cap for both. It is checked before a batch
+   run, not during one, so it cannot stop a batch run part way: use a live
+   run when the cap must hold.
+
+   ```sh
+   after/squelch-eval run --candidate after --dataset "$D" --contact first \
+     --total 150 --seed 1 --batch --max-usd CAP --yes
+   after/squelch-eval run --candidate after --dataset "$D" --contact known \
+     --total 150 --seed 1 --batch --max-usd CAP --yes
+
+   after/squelch-eval pre-outreach --dataset "$D" --contact first
+   before/squelch-eval run --candidate before --dataset "$D/pre-outreach" \
+     --total 150 --seed 1 --batch --max-usd CAP --yes
+   after/squelch-eval pre-outreach --dataset "$D" --contact known
+   before/squelch-eval run --candidate before --dataset "$D/pre-outreach" \
+     --total 150 --seed 1 --batch --max-usd CAP --yes
+   ```
+
+   Only the old build runs on `pre-outreach`. The two sides go into one run
+   directory, named for its candidate, with the effort and `+batch` (here
+   `before@EFFORT+batch`). Copy the finished baseline beside the new run:
+
+   ```sh
+   cp -R "$D/pre-outreach/runs/before@EFFORT+batch" "$D/runs/"
+   ```
+
+5. **Report**, twice. Against gold, with the baseline to take out what
+   changed since gold for other reasons (other prompt versions, a different
+   model, sampling). Then against the baseline itself, for what this change
+   alone moves, though a rerun of the baseline (`--reps 2`) would differ
+   from it too: that is the self-agreement row.
+
+   ```sh
+   after/squelch-eval report "after@EFFORT+batch" "before@EFFORT+batch" --dataset "$D" \
+     --baseline "before@EFFORT+batch" --diff "after@EFFORT+batch" --no-text
+   after/squelch-eval report "after@EFFORT+batch" "before@EFFORT+batch" --dataset "$D" \
+     --reference "before@EFFORT+batch" --diff "after@EFFORT+batch" --no-text
+   ```
+
+With only one side run, the report's other sections describe that side, not
+the mailbox.
+
+### What each number should decide
+
+A row is one (case, rep). Every rate shows its counts and is weighted back
+to its side of the mailbox. One with nothing to count is "unavailable",
+never zero. The bootstrap interval has no width when every sampled case
+agrees: `0.000 [0.000, 0.000] (0/12)` is twelve cases, not a guarantee.
+
+| number | what it decides |
+|---|---|
+| first-contact cases | whether there is enough here to decide anything. If not, export later or sample more; do not read the rates |
+| called outreach, by kind and wanted | whether the model uses the feature at all, and how often it says `unsure` (it keeps its own placement, but cannot push). Not whether it is right |
+| **buried, first contact** | **whether to ship.** Read every row, correspondence and records first, and rows the baseline does not bury before the rest. A real person or a real consequence here is a prompt or gate fix before release. An unwanted pitch is the feature working |
+| buried, not first contact | the control. The gate cannot act here, so a rise over the baseline is prompt spillover or noise: compare it with the self-agreement row |
+| FYE, Reading and push lost and gained; Reading to Noise | where the change lands. Push lost on first contact is mostly the gate; FYE gained there is mail the new prompt shows more of |
+| any change minus baseline | whether the change is specific to first contact. Like `buried minus baseline`, it is paired, and `*` means its interval excludes zero |
+| precision (labels) | low: real mail is called a pitch, the first step to burying it |
+| recall (labels) | low: pitches get past, the cheaper mistake |
+| labeled outreach off first contact | pitches the application calls known senders. The fix is in first contact, not the prompt |
+| wanted agrees, and its table (labels) | `labeled wanted`, model `unlikely` is the cell that hides wanted mail. Many `unsure` is safe, but does little |
+| **wanted mail buried** (labels) | **the cost, measured.** Any row is a reason to hold the release |
+| wanted mail in neither FYE nor Reading; unwanted outreach in FYE or pushing (labels) | the trade between the two, with gold's own figure beside it |
+
+Buried means gold put the mail in FYE or pushed it, and the run drops it
+from FYE, no longer pushes it, or takes it out of Reading without moving it
+to FYE. Adjudicated fields count as the owner ruled. Failed rows are
+counted and left out, since production retries a failed run. Without
+`--diff`, the buried list has case ids only.
+
+### What this still cannot tell us
+
+- How it does once `outreach_history` has months of real answers in it. Here
+  the history is nearly empty.
+- The fast notification lane, which has its own prompt and its own
+  first-contact ceiling. `run` replays the full decision only, so whether a
+  phone buzzed is not measured here.
+- What the model says about outreach off first contact. The gate drops it,
+  and only the gated decision is kept.
+- The gate and the prompt separately. Both builds run with their own, so a
+  change is the effect of both.
+- Pitches from people whose first contact is uncertain, often the ones that
+  led to a meeting. They are counted and set aside.
+- Anyone who replays as a stranger because a date or a deleted record is
+  missing. They can appear as buried when production would have known them.
+- Mail that gold got wrong, unless it is labeled. If gold already put a
+  wanted first email in Noise, no burial number counts it.
+- Messages triaged more than once. They are not eligible, so neither is
+  carrying an assessment over to a later decision.
+- Whether the owner would have acted on a pitch. Labels are what one person
+  wants, about mail in one mailbox.
 
 ## Adding a candidate
 

@@ -3292,6 +3292,56 @@ struct PersonCard: Codable, Sendable, Equatable {
     }
 }
 
+/// What sender research ("Who is this?") has on one address, from
+/// `/client/person/research`. Everything under `result` is a model's reading
+/// of the web about a stranger: shown, never acted on. Decoding never throws
+/// past the top level, so a shape this client does not know costs the card
+/// its research section and nothing else.
+struct SenderResearch: Codable, Sendable, Equatable {
+    enum Verdict: String, Codable, Sendable {
+        case verified, plausible, unverified, suspicious
+    }
+    enum CheckStatus: String, Codable, Sendable {
+        case confirmed, contradicted, not_found
+        /// A source says it about the person or organization NAMED; nothing
+        /// ties the sender's address to them.
+        case publicRecord = "public"
+    }
+    struct Organization: Codable, Sendable, Equatable {
+        var name: String?
+        var website: String?
+        var what_it_does: String?
+        var size_hint: String?
+    }
+    struct Check: Codable, Sendable, Equatable {
+        var claim: String
+        var status: CheckStatus
+    }
+    struct Result: Codable, Sendable, Equatable {
+        var who: String
+        var organization: Organization
+        var checks: [Check]
+        var verdict: Verdict
+        var sources: [String]
+        /// The daemon's own word on the ADDRESS, never the model's:
+        /// `domain_match`, or `not_shown`. Absent reads as not shown.
+        var address: String?
+    }
+
+    /// `none`, `queued`, `running`, `done`, `unavailable`, `failed`,
+    /// `capped` (today's lookups are spent) or `paused` (for up to an hour
+    /// after the daemon's model endpoint refused one).
+    var status: String
+    /// Whether this daemon can run research at all.
+    var available: Bool
+    /// Whether asking now would run a NEW lookup: the stored result has
+    /// expired, and no cap or pause is in the way. Absent from an older
+    /// daemon, and then there is no offer to look again.
+    var can_run: Bool?
+    var researched_at: String?
+    var result: Result?
+}
+
 struct StatusResult: Codable, Sendable {
     var status: String
     var message_id: Int?

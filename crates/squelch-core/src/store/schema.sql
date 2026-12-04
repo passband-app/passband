@@ -72,10 +72,13 @@ CREATE TABLE IF NOT EXISTS messages (
     --     or edit a ghost, or mark one committed;
     --   * correspondent timezones (§7): only authenticated mail's Date offset
     --     counts, and an invitation is recorded only from authenticated mail
-    --     bound to its organizer.
+    --     bound to its organizer;
+    --   * sender research (docs/SENDER-RESEARCH.md): only an address whose
+    --     newest mail is authenticated can be shown as matching an
+    --     organization's domain.
     -- So the residual gap `sync::ingest::extract_auth_pass` describes (a
     -- verdict forged on an ingestion path where Gmail prepends nothing)
-    -- reaches all three, not only the pixel. Nothing is backfilled: any
+    -- reaches all of these, not only the pixel. Nothing is backfilled: any
     -- re-sync refills the column through the message upsert.
     auth_pass   INTEGER,
     -- WHERE FROM AND THE REAL SENDER DISAGREE (#639): compact JSON of
@@ -2838,3 +2841,41 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 -- The triage read: one account's entries for a handful of scopes, every job.
 CREATE INDEX IF NOT EXISTS idx_memory_entries_scope
     ON memory_entries(account_id, scope);
+-- Sender research, "Who is this?" (docs/SENDER-RESEARCH.md): one row per
+-- (account, sender), the newest research on them. `status` is queued (triage
+-- asked, the refine lane has not run it), running, done, unavailable (this
+-- endpoint has no web search, or refused it) or failed. A `done` row stands
+-- for `[research] cache_days` and is the cache: no sender is researched twice
+-- inside it. `result_json` is `triage::research::ResearchResult`: UNTRUSTED
+-- model output about a stranger, shown on the contact card and nowhere else.
+-- HUMAN DOOR ONLY: never read by triage and never served on `/mcp`.
+CREATE TABLE IF NOT EXISTS sender_research (
+    account_id    INTEGER NOT NULL,
+    sender_addr   TEXT NOT NULL,
+    status        TEXT NOT NULL
+                  CHECK (status IN ('queued','running','done','unavailable','failed')),
+    "trigger"     TEXT NOT NULL CHECK ("trigger" IN ('auto','on_demand')),
+    result_json   TEXT,
+    failure       TEXT,
+    web_searches  INTEGER NOT NULL DEFAULT 0,
+    -- When the row entered its present state's wait: queued at, or, once
+    -- running, when that run began.
+    requested_at  TEXT NOT NULL,
+    researched_at TEXT,
+    -- The run that holds the row: a fresh random id at every start, NULL
+    -- until one. A run that went stale and comes back after a newer one
+    -- started no longer matches it and writes nothing.
+    run_id        INTEGER,
+    -- AUTOMATIC ROWS ONLY, all three. When triage queued the sender: what
+    -- `requested_at` returns to when the row goes back to the queue, so going
+    -- back never extends its age. How many times it has been claimed: a fresh
+    -- sender goes before one put back. 1 once a run that never finished was
+    -- put back, which happens once.
+    queued_at     TEXT,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    recovered     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(account_id, sender_addr)
+);
+-- The refine lane's claim, and the queued rows' age.
+CREATE INDEX IF NOT EXISTS idx_sender_research_queue
+    ON sender_research(account_id, requested_at) WHERE status = 'queued';

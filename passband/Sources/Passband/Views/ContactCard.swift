@@ -135,12 +135,27 @@ private struct ContactCard: View {
 
     @State private var phase: Phase = .loading
     @State private var copied = false
+    #if os(macOS)
+        /// "Who is this?": what sender research has on them, and any lookup
+        /// this card started (Lib/SenderLookup.swift).
+        @State private var lookup = SenderLookup(door: .live)
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
             header
             Hairline()
             history
+            #if os(macOS)
+                // Shown when there is something to show or something to do:
+                // a daemon with no web search and nothing stored has neither.
+                if let research = lookup.research(for: subject), person?.is_self != true,
+                    research.available || research.result != nil || research.status == "running"
+                {
+                    Hairline()
+                    whoIsThis(research)
+                }
+            #endif
             Hairline()
             actions
         }
@@ -151,6 +166,10 @@ private struct ContactCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         #endif
         .task(id: who.address) { await load() }
+        #if os(macOS)
+            .task(id: subject) { lookup.open(subject) }
+            .onDisappear { lookup.close() }
+        #endif
     }
 
     private var person: PersonCard? {
@@ -354,6 +373,196 @@ private struct ContactCard: View {
         }
     }
 
+    // MARK: - who is this (macOS)
+
+    #if os(macOS)
+        /// Sender research: whether a stranger is who they say they are, from
+        /// a web search the daemon ran. Every word of it is a model's reading
+        /// of the web, so it is shown as a lead: a verdict chip, one line,
+        /// the claims it checked, and where it looked. When the daemon has
+        /// not tied this address to the organization, that comes first, and
+        /// the rest is headed and drawn as being about who they NAME.
+        @ViewBuilder
+        private func whoIsThis(_ r: SenderResearch) -> some View {
+            VStack(alignment: .leading, spacing: Space.s8) {
+                HStack(spacing: Space.s8) {
+                    Text("Who is this?")
+                        .font(Typo.sectionLabel)
+                        .foregroundStyle(Palette.inkFaint)
+                        .textCase(.uppercase)
+                    if let verdict = r.result?.shownVerdict, !lookup.isRunning {
+                        Chip(
+                            text: SenderResearchText.verdict(verdict), tone: verdictTone(verdict),
+                            symbol: verdictSymbol(verdict)
+                        )
+                        .help(SenderResearchText.verdictHelp(verdict))
+                    }
+                    Spacer(minLength: 0)
+                }
+                if lookup.isRunning {
+                    HStack(spacing: Space.s8) {
+                        ProgressView().controlSize(.small)
+                        Text("Looking them up")
+                            .font(CardMetrics.body)
+                            .foregroundStyle(Palette.inkFaint)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: Space.scaled(28), alignment: .leading)
+                } else if let result = r.result {
+                    researched(result, at: r.researched_at)
+                } else if let message = lookup.message {
+                    quiet(message)
+                    // A state of the daemon's explains itself; a click that
+                    // failed on the way leaves the button to try again.
+                    if r.available, SenderResearchText.message(r.status) == nil,
+                        r.status != "running"
+                    {
+                        lookUpButton
+                    }
+                } else if r.available {
+                    lookUpButton
+                }
+            }
+        }
+
+        @ViewBuilder
+        private func researched(_ result: SenderResearch.Result, at: String?) -> some View {
+            if !result.addressMatches {
+                Text(SenderResearchText.addressNotShown)
+                    .font(CardMetrics.body)
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(SenderResearchText.aboutTheName)
+                    .font(CardMetrics.detail)
+                    .foregroundStyle(CardMetrics.detailInk)
+            }
+            Text(result.who)
+                .font(CardMetrics.body)
+                .foregroundStyle(result.addressMatches ? Palette.ink : Palette.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if let org = result.organization.name {
+                let about = [result.organization.what_it_does, result.organization.size_hint]
+                    .compactMap { $0 }
+                fact("Org", org, detail: about.isEmpty ? nil : about.joined(separator: " · "))
+            }
+            if !result.checks.isEmpty {
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    // By position: two checks may word the same claim.
+                    ForEach(Array(result.checks.enumerated()), id: \.offset) { _, check in
+                        let status = result.shownStatus(check)
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
+                            Image(systemName: checkSymbol(status))
+                                .font(Typo.ui(10, weight: .semibold))
+                                .foregroundStyle(checkTone(status))
+                                .frame(width: Space.scaled(12))
+                            Text(check.claim)
+                                .font(CardMetrics.body)
+                                .foregroundStyle(Palette.inkDim)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .help(SenderResearchText.checkHelp(status))
+                    }
+                }
+            }
+            let links = result.links
+            if !links.isEmpty {
+                HStack(spacing: Space.s10) {
+                    ForEach(links, id: \.self) { url in
+                        Button {
+                            _ = Platform.open(url)
+                        } label: {
+                            HStack(spacing: Space.scaled(3)) {
+                                Text(url.host() ?? url.absoluteString)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Image(systemName: "arrow.up.right")
+                                    .font(Typo.ui(8, weight: .semibold))
+                            }
+                        }
+                        .buttonStyle(.textAction)
+                        .help(url.absoluteString)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(CardMetrics.detail)
+            }
+            Text(researchFootnote(at))
+                .font(CardMetrics.detail)
+                .foregroundStyle(CardMetrics.detailInk)
+            if let message = lookup.message { quiet(message) }
+            if lookup.canLookAgain {
+                Button("Look again") { lookup.lookUp() }
+                    .font(CardMetrics.detail)
+                    .buttonStyle(.textAction)
+                    .help("This is from a while ago. Search the web for them again.")
+            }
+        }
+
+        private var lookUpButton: some View {
+            Button {
+                lookup.lookUp()
+            } label: {
+                Label("Look them up", systemImage: "magnifyingglass")
+            }
+            .font(CardMetrics.body)
+            .buttonStyle(.textAction)
+            .help(
+                "Search the web to check who they say they are. Only their name, address, and claimed role and organization are searched, never your mail."
+            )
+        }
+
+        private func quiet(_ text: String) -> some View {
+            Text(text)
+                .font(CardMetrics.body)
+                .foregroundStyle(Palette.inkFaint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        private func researchFootnote(_ at: String?) -> String {
+            let when = at.map { "Looked up \(ago($0))" } ?? "Looked up"
+            return "\(when) from a web search. A lead, not proof."
+        }
+
+        private func verdictTone(_ v: SenderResearch.Verdict) -> Color {
+            switch v {
+            case .verified: Palette.positive
+            case .plausible, .unverified: Palette.inkFaint
+            case .suspicious: Palette.danger
+            }
+        }
+
+        private func verdictSymbol(_ v: SenderResearch.Verdict) -> String? {
+            switch v {
+            case .verified: "checkmark"
+            case .suspicious: "exclamationmark.triangle"
+            case .plausible, .unverified: nil
+            }
+        }
+
+        private func checkSymbol(_ s: SenderResearch.CheckStatus) -> String {
+            switch s {
+            case .confirmed: "checkmark.circle"
+            case .publicRecord: "magnifyingglass"
+            case .contradicted: "xmark.circle"
+            case .not_found: "questionmark.circle"
+            }
+        }
+
+        private func checkTone(_ s: SenderResearch.CheckStatus) -> Color {
+            switch s {
+            case .confirmed: Palette.positive
+            case .publicRecord: Palette.inkFaint
+            case .contradicted: Palette.danger
+            case .not_found: Palette.inkFaintest
+            }
+        }
+
+        private var subject: SenderLookup.Subject {
+            .init(scope: SenderLookup.Scope.live, address: who.address)
+        }
+    #endif
+
     // MARK: - acting on them
 
     @ViewBuilder
@@ -480,3 +689,21 @@ private struct ContactCard: View {
         }
     }
 }
+
+#if os(macOS)
+    extension SenderLookup.Scope {
+        @MainActor fileprivate static var live: Self {
+            .init(epoch: AppStore.shared.epoch, account: AccountManager.shared.activeId)
+        }
+    }
+
+    extension SenderLookup.Door {
+        @MainActor fileprivate static var live: Self {
+            .init(
+                read: { try await APIClient.shared.senderResearch($0) },
+                run: { try await APIClient.shared.runSenderResearch($0) },
+                wait: { try? await Task.sleep(for: .seconds(4)) },
+                scope: { .live })
+        }
+    }
+#endif

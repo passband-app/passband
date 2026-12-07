@@ -7,7 +7,7 @@
 # data-perms one-shot hands /data/grafana to 472:0 before this starts.
 # Pinned by the multi-arch index digest (fetched from Docker Hub 2026-10-23):
 # the tag is for humans, the digest is what is pulled. Bump both together.
-FROM grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+FROM grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
 # Must outlast repeat_interval in provisioning/alerting/policies.yml.
 ENV GF_UNIFIED_ALERTING_NOTIFICATION_LOG_RETENTION=54w
 COPY deploy/monitoring/grafana/provisioning /etc/grafana/provisioning
